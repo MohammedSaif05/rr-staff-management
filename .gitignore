@@ -1,0 +1,39 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js
+/.next/
+/out/
+/build
+
+# Generated Prisma Client
+/generated/prisma
+
+# Testing
+/coverage
+/playwright-report
+/test-results
+
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+
+# Debug & Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+*.pem
+*.tsbuildinfo
+next-env.d.ts
+
+# Local backups & exports
+*.dump
+*.sql.gz
+*.gpg
+*.age
+/backups/
+

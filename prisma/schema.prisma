@@ -1,0 +1,409 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+enum UserRole {
+  ADMIN
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  INACTIVE
+  TERMINATED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  WEEKLY_OFF
+  PAID_LEAVE
+  UNPAID_LEAVE
+  PUBLIC_HOLIDAY
+  HALF_DAY
+}
+
+enum OvertimeCategory {
+  NORMAL_DAY
+  WEEKLY_OFF
+  PUBLIC_HOLIDAY
+}
+
+enum OvertimeMethod {
+  FIXED_HOURLY
+  MANUAL_AMOUNT
+  SALARY_MULTIPLIER
+  FIXED_SHIFT
+}
+
+enum HourlyBaseMethod {
+  BASIC_DIV_DIVISOR_DIV_HOURS
+  FIXED_MONTHLY_HOURS
+}
+
+enum OvertimeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SalaryDivisorMethod {
+  FIXED_30
+  ACTUAL_CALENDAR_DAYS
+  SCHEDULED_WORKING_DAYS
+  CUSTOM
+}
+
+enum PublicHolidayPolicy {
+  PAID_NO_DEDUCTION
+  FOLLOW_SCHEDULE
+}
+
+enum RoundingMode {
+  HALF_UP
+  HALF_EVEN
+  DOWN
+  UP
+}
+
+enum RoundingStage {
+  LINE_ITEM
+  FINAL_TOTAL_ONLY
+}
+
+enum ProrationPolicy {
+  BY_DIVISOR_DAYS
+  BY_CALENDAR_DAYS
+  BY_SCHEDULED_DAYS
+  NONE
+}
+
+enum PayrollStatus {
+  DRAFT
+  NEEDS_ATTENTION
+  READY_FOR_REVIEW
+  APPROVED
+  LOCKED
+}
+
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  fullName     String?   @map("full_name")
+  role         UserRole  @default(ADMIN)
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sessions               Session[]
+  salaryHistoriesCreated EmployeeSalaryHistory[] @relation("SalaryCreatedBy")
+  overtimeRulesCreated   EmployeeOvertimeRule[]  @relation("OvertimeRuleCreatedBy")
+  attendanceCreated      AttendanceRecord[]      @relation("AttendanceCreatedBy")
+  attendanceUpdated      AttendanceRecord[]      @relation("AttendanceUpdatedBy")
+  attendanceAuditLogs    AttendanceAuditLog[]    @relation("AttendanceAuditChangedBy")
+  overtimeCreated        OvertimeEntry[]         @relation("OvertimeCreatedBy")
+  overtimeApproved       OvertimeEntry[]         @relation("OvertimeApprovedBy")
+  payrollPeriodsCreated  PayrollPeriod[]         @relation("PayrollCreatedBy")
+  payrollPeriodsApproved PayrollPeriod[]         @relation("PayrollApprovedBy")
+  payrollPeriodsLocked   PayrollPeriod[]         @relation("PayrollLockedBy")
+  publicHolidaysCreated  PublicHoliday[]         @relation("PublicHolidayCreatedBy")
+  auditLogs              AuditLog[]              @relation("AuditActor")
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique @map("token_hash")
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model LoginAttempt {
+  id         String   @id @default(cuid())
+  identifier String
+  ipAddress  String   @map("ip_address")
+  succeeded  Boolean  @default(false)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([identifier, createdAt])
+  @@index([ipAddress, createdAt])
+  @@map("login_attempts")
+}
+
+model CompanySettings {
+  id                      String              @id @default("default")
+  companyName             String              @default("Company Name") @map("company_name")
+  currency                String              @default("QAR")
+  timezone                String              @default("Asia/Qatar")
+  salaryDivisorMethod     SalaryDivisorMethod @default(FIXED_30) @map("salary_divisor_method")
+  customSalaryDivisor     Decimal?            @map("custom_salary_divisor") @db.Decimal(6, 2)
+  weeklyOffConfiguration  Json                @map("weekly_off_configuration")
+  enableHalfDay           Boolean             @default(true) @map("enable_half_day")
+  halfDayAbsenceWeight    Decimal             @default(0.50) @map("half_day_absence_weight") @db.Decimal(4, 2)
+  publicHolidayPolicy     PublicHolidayPolicy @default(PAID_NO_DEDUCTION) @map("public_holiday_policy")
+  overtimeRoundingMinutes Int                 @default(1) @map("overtime_rounding_minutes")
+  roundingMode            RoundingMode        @default(HALF_UP) @map("rounding_mode")
+  roundingStage           RoundingStage       @default(LINE_ITEM) @map("rounding_stage")
+  prorationPolicy         ProrationPolicy     @default(BY_DIVISOR_DAYS) @map("proration_policy")
+  policyConfirmed         Boolean             @default(false) @map("policy_confirmed")
+  createdAt               DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("company_settings")
+}
+
+model PublicHoliday {
+  id          String   @id @default(cuid())
+  holidayDate DateTime @unique @map("holiday_date") @db.Date
+  name        String
+  isPaid      Boolean  @default(true) @map("is_paid")
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  createdBy User @relation("PublicHolidayCreatedBy", fields: [createdById], references: [id])
+
+  @@map("public_holidays")
+}
+
+model Employee {
+  id                String           @id @default(cuid())
+  employeeCode      String           @unique @map("employee_code")
+  fullName          String           @map("full_name")
+  phone             String?
+  email             String?
+  department        String?
+  designation       String?
+  joiningDate       DateTime         @map("joining_date") @db.Date
+  leavingDate       DateTime?        @map("leaving_date") @db.Date
+  employmentStatus  EmploymentStatus @default(ACTIVE) @map("employment_status")
+  weeklyOffOverride Json?            @map("weekly_off_override")
+  notes             String?
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  salaryHistories     EmployeeSalaryHistory[]
+  overtimeRules       EmployeeOvertimeRule[]
+  attendanceRecords   AttendanceRecord[]
+  attendanceAuditLogs AttendanceAuditLog[]
+  overtimeEntries     OvertimeEntry[]
+  payrollItems        PayrollItem[]
+
+  @@index([employmentStatus])
+  @@index([department])
+  @@index([fullName])
+  @@map("employees")
+}
+
+model EmployeeSalaryHistory {
+  id                 String    @id @default(cuid())
+  employeeId         String    @map("employee_id")
+  basicMonthlySalary Decimal   @map("basic_monthly_salary") @db.Decimal(12, 2)
+  currency           String    @default("QAR")
+  effectiveFrom      DateTime  @map("effective_from") @db.Date
+  effectiveTo        DateTime? @map("effective_to") @db.Date
+  createdById        String    @map("created_by_id")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee     Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  createdBy    User          @relation("SalaryCreatedBy", fields: [createdById], references: [id])
+  payrollItems PayrollItem[]
+
+  @@index([employeeId, effectiveFrom])
+  @@map("employee_salary_histories")
+}
+
+model EmployeeOvertimeRule {
+  id               String            @id @default(cuid())
+  employeeId       String            @map("employee_id")
+  category         OvertimeCategory  @default(NORMAL_DAY)
+  method           OvertimeMethod    @default(FIXED_HOURLY)
+  fixedHourlyRate  Decimal?          @map("fixed_hourly_rate") @db.Decimal(12, 4)
+  multiplier       Decimal?          @db.Decimal(6, 4)
+  hourlyBaseMethod HourlyBaseMethod? @map("hourly_base_method")
+  fixedShiftAmount Decimal?          @map("fixed_shift_amount") @db.Decimal(12, 2)
+  effectiveFrom    DateTime          @map("effective_from") @db.Date
+  effectiveTo      DateTime?         @map("effective_to") @db.Date
+  createdById      String            @map("created_by_id")
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee        Employee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  createdBy       User            @relation("OvertimeRuleCreatedBy", fields: [createdById], references: [id])
+  overtimeEntries OvertimeEntry[]
+
+  @@index([employeeId, category, effectiveFrom])
+  @@map("employee_overtime_rules")
+}
+
+model AttendanceRecord {
+  id             String           @id @default(cuid())
+  employeeId     String           @map("employee_id")
+  attendanceDate DateTime         @map("attendance_date") @db.Date
+  status         AttendanceStatus
+  checkIn        String?          @map("check_in")
+  checkOut       String?          @map("check_out")
+  notes          String?
+  version        Int              @default(1)
+  createdById    String           @map("created_by_id")
+  updatedById    String           @map("updated_by_id")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee  Employee             @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  createdBy User                 @relation("AttendanceCreatedBy", fields: [createdById], references: [id])
+  updatedBy User                 @relation("AttendanceUpdatedBy", fields: [updatedById], references: [id])
+  auditLogs AttendanceAuditLog[]
+
+  @@unique([employeeId, attendanceDate])
+  @@index([attendanceDate, status])
+  @@index([employeeId, attendanceDate])
+  @@map("attendance_records")
+}
+
+model AttendanceAuditLog {
+  id                 String   @id @default(cuid())
+  attendanceRecordId String?  @map("attendance_record_id")
+  employeeId         String   @map("employee_id")
+  attendanceDate     DateTime @map("attendance_date") @db.Date
+  oldValues          Json?    @map("old_values")
+  newValues          Json     @map("new_values")
+  reason             String?
+  changedById        String   @map("changed_by_id")
+  changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+  employee         Employee          @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  changedBy        User              @relation("AttendanceAuditChangedBy", fields: [changedById], references: [id])
+
+  @@index([employeeId, attendanceDate])
+  @@index([changedAt])
+  @@map("attendance_audit_logs")
+}
+
+model OvertimeEntry {
+  id                  String           @id @default(cuid())
+  employeeId          String           @map("employee_id")
+  overtimeDate        DateTime         @map("overtime_date") @db.Date
+  durationMinutes     Int              @map("duration_minutes")
+  overtimeCategory    OvertimeCategory @default(NORMAL_DAY) @map("overtime_category")
+  appliedRuleId       String?          @map("applied_rule_id")
+  appliedRuleSnapshot Json             @map("applied_rule_snapshot")
+  calculatedAmount    Decimal?         @map("calculated_amount") @db.Decimal(12, 2)
+  amount              Decimal          @db.Decimal(12, 2)
+  status              OvertimeStatus   @default(PENDING)
+  notes               String?
+  createdById         String           @map("created_by_id")
+  approvedById        String?          @map("approved_by_id")
+  approvedAt          DateTime?        @map("approved_at") @db.Timestamptz(3)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee    Employee              @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  appliedRule EmployeeOvertimeRule? @relation(fields: [appliedRuleId], references: [id], onDelete: SetNull)
+  createdBy   User                  @relation("OvertimeCreatedBy", fields: [createdById], references: [id])
+  approvedBy  User?                 @relation("OvertimeApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([employeeId, overtimeDate])
+  @@index([status, overtimeDate])
+  @@map("overtime_entries")
+}
+
+model PayrollPeriod {
+  id                String        @id @default(cuid())
+  year              Int
+  month             Int
+  periodStart       DateTime      @map("period_start") @db.Date
+  periodEnd         DateTime      @map("period_end") @db.Date
+  status            PayrollStatus @default(DRAFT)
+  policySnapshot    Json?         @map("policy_snapshot")
+  validationSummary Json?         @map("validation_summary")
+  createdById       String        @map("created_by_id")
+  approvedById      String?       @map("approved_by_id")
+  approvedAt        DateTime?     @map("approved_at") @db.Timestamptz(3)
+  lockedById        String?       @map("locked_by_id")
+  lockedAt          DateTime?     @map("locked_at") @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy  User          @relation("PayrollCreatedBy", fields: [createdById], references: [id])
+  approvedBy User?         @relation("PayrollApprovedBy", fields: [approvedById], references: [id])
+  lockedBy   User?         @relation("PayrollLockedBy", fields: [lockedById], references: [id])
+  items      PayrollItem[]
+
+  @@unique([year, month])
+  @@index([status])
+  @@map("payroll_periods")
+}
+
+model PayrollItem {
+  id                   String   @id @default(cuid())
+  payrollPeriodId      String   @map("payroll_period_id")
+  employeeId           String   @map("employee_id")
+  salaryHistoryId      String?  @map("salary_history_id")
+  basicSalarySnapshot  Decimal  @map("basic_salary_snapshot") @db.Decimal(12, 2)
+  divisorSnapshot      Decimal  @map("divisor_snapshot") @db.Decimal(8, 4)
+  dailyRateSnapshot    Decimal  @map("daily_rate_snapshot") @db.Decimal(14, 6)
+  scheduledDays        Int      @map("scheduled_days")
+  presentDays          Int      @map("present_days")
+  weeklyOffDays        Int      @map("weekly_off_days")
+  paidLeaveDays        Int      @map("paid_leave_days")
+  unpaidLeaveDays      Int      @map("unpaid_leave_days")
+  publicHolidayDays    Int      @default(0) @map("public_holiday_days")
+  absentDays           Int      @map("absent_days")
+  halfDayCount         Int      @default(0) @map("half_day_count")
+  halfDayEquivalent    Decimal  @default(0) @map("half_day_equivalent") @db.Decimal(6, 2)
+  prorationFactor      Decimal  @default(1) @map("proration_factor") @db.Decimal(8, 6)
+  absenceDeduction     Decimal  @map("absence_deduction") @db.Decimal(12, 2)
+  overtimeMinutes      Int      @default(0) @map("overtime_minutes")
+  overtimeAmount       Decimal  @default(0) @map("overtime_amount") @db.Decimal(12, 2)
+  otherEarnings        Decimal  @default(0) @map("other_earnings") @db.Decimal(12, 2)
+  otherDeductions      Decimal  @default(0) @map("other_deductions") @db.Decimal(12, 2)
+  netSalary            Decimal  @map("net_salary") @db.Decimal(12, 2)
+  calculationBreakdown Json     @map("calculation_breakdown")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  payrollPeriod PayrollPeriod          @relation(fields: [payrollPeriodId], references: [id], onDelete: Restrict)
+  employee      Employee               @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  salaryHistory EmployeeSalaryHistory? @relation(fields: [salaryHistoryId], references: [id], onDelete: SetNull)
+
+  @@unique([payrollPeriodId, employeeId])
+  @@index([payrollPeriodId])
+  @@index([employeeId])
+  @@map("payroll_items")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String   @map("actor_user_id")
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  beforeData  Json?    @map("before_data")
+  afterData   Json?    @map("after_data")
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User @relation("AuditActor", fields: [actorUserId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
