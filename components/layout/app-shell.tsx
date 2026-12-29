@@ -4,14 +4,15 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  CalendarCheck2,
+  Bell,
+  Building2,
+  CalendarDays,
   ChevronRight,
-  Clock,
   FileBarChart2,
+  FileSpreadsheet,
   LayoutGrid,
   LogOut,
   Menu,
-  Plus,
   ReceiptText,
   SlidersHorizontal,
   Users,
@@ -23,14 +24,18 @@ import { BrandLogo } from "@/components/ui/brand-logo";
 const NAV_GROUPS = [
   {
     heading: "Overview",
-    items: [{ href: "/dashboard", label: "Dashboard", icon: LayoutGrid }],
+    items: [
+      { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
+      { href: "/notifications", label: "Expiry Alerts", icon: Bell },
+    ],
   },
   {
     heading: "Workforce",
     items: [
+      { href: "/suppliers", label: "Suppliers", icon: Building2 },
       { href: "/employees", label: "Employees", icon: Users },
-      { href: "/attendance", label: "Attendance", icon: CalendarCheck2 },
-      { href: "/overtime", label: "Overtime", icon: Clock },
+      { href: "/attendance", label: "Shift Roster", icon: CalendarDays },
+      { href: "/etas", label: "ETAS Import", icon: FileSpreadsheet },
     ],
   },
   {
@@ -48,22 +53,26 @@ const NAV_GROUPS = [
 
 const ROUTE_TITLES: Record<string, { section: string; label: string }> = {
   "/dashboard": { section: "Overview", label: "Dashboard" },
+  "/notifications": { section: "Overview", label: "Document Expiry Alerts" },
+  "/suppliers": { section: "Workforce", label: "Suppliers & Pay Models" },
   "/employees": { section: "Workforce", label: "Employees" },
-  "/employees/import": { section: "Employees", label: "Bulk Import" },
-  "/attendance": { section: "Workforce", label: "Daily Attendance" },
-  "/overtime": { section: "Workforce", label: "Overtime" },
+  "/employees/import": { section: "Employees", label: "Bulk Onboarding Import" },
+  "/attendance": { section: "Workforce", label: "Monthly Shift Roster" },
+  "/etas": { section: "Workforce", label: "ETAS Hours Import" },
   "/payroll": { section: "Compensation", label: "Monthly Payroll" },
   "/reports": { section: "Compensation", label: "Reports & Exports" },
   "/settings": { section: "System", label: "Settings" },
 };
 
 function getInitials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? "")
-    .join("") || "AD";
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? "")
+      .join("") || "AD"
+  );
 }
 
 interface AppShellProps {
@@ -75,6 +84,7 @@ interface AppShellProps {
   };
   companyName: string;
   todayLabel: string;
+  unreadExpiryCount: number;
   children: React.ReactNode;
 }
 
@@ -82,6 +92,7 @@ export function AppShell({
   user,
   companyName,
   todayLabel,
+  unreadExpiryCount,
   children,
 }: AppShellProps) {
   const pathname = usePathname();
@@ -108,7 +119,6 @@ export function AppShell({
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-rail text-rail-text">
-      {/* Workspace Brand Header — prominent gold crest on obsidian */}
       <Link
         href="/dashboard"
         onClick={() => setMobileMenuOpen(false)}
@@ -121,12 +131,11 @@ export function AppShell({
           </div>
           <div className="mt-0.5 flex items-center justify-center gap-1.5 text-[11px] font-medium text-rail-muted">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            <span>Payroll Ops · QAR</span>
+            <span>Workforce &amp; Payroll · QAR</span>
           </div>
         </div>
       </Link>
 
-      {/* Grouped Navigation */}
       <nav
         className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
         aria-label="Main navigation"
@@ -141,34 +150,43 @@ export function AppShell({
                 const isActive =
                   pathname === item.href || pathname.startsWith(`${item.href}/`);
                 const Icon = item.icon;
+                const showBadge =
+                  item.href === "/notifications" && unreadExpiryCount > 0;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
                     onClick={() => setMobileMenuOpen(false)}
                     className={cn(
-                      "group relative flex items-center gap-2.5 rounded-[7px] px-2.5 py-[7px] text-[13px] font-medium transition-colors",
+                      "group relative flex items-center justify-between gap-2 rounded-[7px] px-2.5 py-[7px] text-[13px] font-medium transition-colors",
                       isActive
                         ? "bg-rail-elevated text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
                         : "text-rail-muted hover:bg-rail-elevated/60 hover:text-rail-text"
                     )}
                   >
-                    {isActive && (
-                      <span
-                        className="absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-r bg-[#608bff]"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <Icon
-                      className={cn(
-                        "h-[15px] w-[15px] shrink-0 transition-colors",
-                        isActive
-                          ? "text-[#7aa2ff]"
-                          : "text-[#646d82] group-hover:text-rail-text"
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {isActive && (
+                        <span
+                          className="absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-r bg-[#608bff]"
+                          aria-hidden="true"
+                        />
                       )}
-                      strokeWidth={isActive ? 2.1 : 1.75}
-                    />
-                    <span className="truncate">{item.label}</span>
+                      <Icon
+                        className={cn(
+                          "h-[15px] w-[15px] shrink-0 transition-colors",
+                          isActive
+                            ? "text-[#7aa2ff]"
+                            : "text-[#646d82] group-hover:text-rail-text"
+                        )}
+                        strokeWidth={isActive ? 2.1 : 1.75}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </div>
+                    {showBadge && (
+                      <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#101218] tabular-nums">
+                        {unreadExpiryCount > 99 ? "99+" : unreadExpiryCount}
+                      </span>
+                    )}
                   </Link>
                 );
               })}
@@ -177,7 +195,6 @@ export function AppShell({
         ))}
       </nav>
 
-      {/* Operator Footer */}
       <div className="border-t border-rail-border p-3 space-y-2">
         <div className="flex items-center gap-2.5 rounded-[7px] bg-rail-elevated/70 px-2.5 py-2">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#2b3142] text-[11px] font-semibold text-white">
@@ -207,12 +224,10 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen bg-background">
-      {/* Desktop Obsidian Rail */}
       <aside className="hidden w-[240px] shrink-0 lg:block">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
@@ -234,7 +249,6 @@ export function AppShell({
         </div>
       )}
 
-      {/* Main Content Plane */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between gap-4 border-b border-border bg-surface/92 px-4 backdrop-blur-md lg:px-7">
           <div className="flex min-w-0 items-center gap-3">
@@ -260,28 +274,41 @@ export function AppShell({
 
           <div className="flex items-center gap-2.5">
             <Link
-              href="/attendance"
-              className="hidden h-8 items-center gap-1.5 rounded-[6px] border border-border-strong bg-surface px-2.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex"
+              href="/notifications"
+              className="relative flex h-8 w-8 items-center justify-center rounded-[6px] border border-border-strong bg-surface text-secondary transition-colors hover:bg-surface-hover hover:text-foreground"
+              aria-label="Document expiry alerts"
+              title="Document Expiry Alerts"
             >
-              <CalendarCheck2 className="h-3.5 w-3.5 text-brand" />
-              Daily Sheet
+              <Bell className="h-4 w-4" />
+              {unreadExpiryCount > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-[#101218] tabular-nums">
+                  {unreadExpiryCount > 99 ? "99+" : unreadExpiryCount}
+                </span>
+              )}
             </Link>
             <Link
-              href="/employees/import"
-              className="hidden h-8 items-center gap-1 rounded-[6px] bg-brand px-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-brand-hover sm:inline-flex"
+              href="/etas"
+              className="hidden h-8 items-center gap-1.5 rounded-[6px] border border-border-strong bg-surface px-2.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex"
             >
-              <Plus className="h-3.5 w-3.5" />
-              Import Staff
+              <FileSpreadsheet className="h-3.5 w-3.5 text-brand" />
+              ETAS Import
+            </Link>
+            <Link
+              href="/attendance"
+              className="hidden h-8 items-center gap-1.5 rounded-[6px] bg-brand px-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-brand-hover sm:inline-flex"
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              Shift Roster
             </Link>
             <div className="hidden h-5 w-px bg-border sm:block" />
-            <div className="flex items-center gap-1.5 rounded-[6px] bg-surface-muted px-2.5 py-1 text-[11.5px] font-medium tabular-nums text-muted border border-border-subtle">
+            <div className="hidden items-center gap-1.5 rounded-[6px] bg-surface-muted px-2.5 py-1 text-[11.5px] font-medium tabular-nums text-muted border border-border-subtle sm:flex">
               <span>{todayLabel}</span>
               <span className="text-subtle">· Doha</span>
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 lg:px-7">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 lg:px-7">
           {children}
         </main>
       </div>

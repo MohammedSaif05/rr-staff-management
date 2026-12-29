@@ -1,900 +1,643 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useState, useCallback } from "react";
 import {
-  AlertCircle,
-  AlertTriangle,
   Calculator,
-  Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Download,
   FileArchive,
-  Loader2,
+  FileText,
+  HelpCircle,
   Lock,
-  LockOpen,
-  ReceiptText,
-  RefreshCw,
-  Search,
+  Unlock,
   X,
 } from "lucide-react";
-import { formatQAR } from "@/lib/utils";
-import { formatMinutesLabel } from "@/lib/money/decimal";
-import type {
-  PayrollItemView,
-  PayrollPeriodView,
-} from "@/services/payroll-period.service";
-import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import type { PayCalculationStep } from "@/services/payroll-engine.service";
 
-const MONTH_NAMES = [
+interface PayrollItemView {
+  id: string;
+  employeeId: string;
+  supplierId: string;
+  supplierName: string;
+  salaryModel: "SPLIT_BASIC_OT" | "ALL_IN_DAILY";
+  tCardNo: string;
+  fullName: string;
+  totalHours: string;
+  presentDays: string;
+  offDays: string;
+  absentDays: number;
+  noDutyDays: number;
+  totalDays: string;
+  divisorDays: number;
+  monthlyPackage: string;
+  basicPool: string | null;
+  dailyRate: string;
+  basicSalary: string;
+  otHours: string;
+  otHourlyRate: string | null;
+  otSalary: string;
+  addition: string;
+  deduction: string;
+  refreshment: string;
+  totalSalary: string;
+  exactFinalSalary: string;
+  finalSalaryRounded: string;
+  steps: PayCalculationStep[];
+}
+
+interface PayrollViewData {
+  year: number;
+  month: number;
+  monthLabel: string;
+  period: {
+    id: string;
+    status: "DRAFT" | "NEEDS_REVIEW" | "APPROVED" | "LOCKED";
+    approvedBy: string | null;
+    approvedAt: string | null;
+    lockedBy: string | null;
+    lockedAt: string | null;
+    updatedAt: string;
+  } | null;
+  suppliers: Array<{ id: string; name: string; salaryModel: string }>;
+  supplierSummaries: Array<{
+    supplierId: string;
+    supplierName: string;
+    salaryModel: "SPLIT_BASIC_OT" | "ALL_IN_DAILY";
+    workerCount: number;
+    totalHours: string;
+    basicSalary: string;
+    otSalary: string;
+    addition: string;
+    deduction: string;
+    refreshment: string;
+    totalSalary: string;
+    exactFinalSalary: string;
+    finalSalaryRounded: string;
+  }>;
+  totals: {
+    workerCount: number;
+    totalHours: string;
+    basicSalary: string;
+    otSalary: string;
+    addition: string;
+    deduction: string;
+    refreshment: string;
+    totalSalary: string;
+    exactFinalSalary: string;
+    finalSalaryRounded: string;
+  };
+  items: PayrollItemView[];
+}
+
+const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
 
-function statusVariant(status: PayrollPeriodView["status"]) {
-  if (status === "LOCKED") return "success" as const;
-  if (status === "APPROVED" || status === "READY_FOR_REVIEW") return "brand" as const;
-  if (status === "NEEDS_ATTENTION") return "danger" as const;
-  return "default" as const;
+function money(val: string | number): string {
+  return Number(val).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
-function getCloseStep(status: PayrollPeriodView["status"]): number {
-  switch (status) {
-    case "LOCKED":
-      return 5;
-    case "APPROVED":
-      return 4;
-    case "READY_FOR_REVIEW":
-      return 3;
-    case "NEEDS_ATTENTION":
-    case "DRAFT":
-      return 2;
-    default:
-      return 1;
-  }
-}
-
-export function PayrollClient({
-  initialPeriod,
-}: {
-  initialPeriod: PayrollPeriodView;
-}) {
-  const [period, setPeriod] = useState<PayrollPeriodView>(initialPeriod);
-  const [year, setYear] = useState(initialPeriod.year);
-  const [month, setMonth] = useState(initialPeriod.month);
-  const [search, setSearch] = useState("");
-  const [department, setDepartment] = useState("");
-  const [loading, setLoading] = useState(false);
+export function PayrollClient({ initialData }: { initialData: PayrollViewData }) {
+  const [data, setData] = useState<PayrollViewData>(initialData);
+  const [year, setYear] = useState(initialData.year);
+  const [month, setMonth] = useState(initialData.month);
+  const [supplierId, setSupplierId] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [selectedItem, setSelectedItem] = useState<PayrollItemView | null>(null);
-  const [confirmLockOpen, setConfirmLockOpen] = useState(false);
-  const [reopenOpen, setReopenOpen] = useState(false);
-  const [reopenReason, setReopenReason] = useState("");
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [explainItem, setExplainItem] = useState<PayrollItemView | null>(null);
+  const [adjEdits, setAdjEdits] = useState<
+    Record<string, { addition: string; deduction: string; refreshment: string }>
+  >({});
+  const [savingItemId, setSavingItemId] = useState<string | null>(null);
 
-  const loadPeriod = useCallback(async (y: number, m: number) => {
-    setLoading(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch(`/api/payroll/periods?year=${y}&month=${m}`, {
-        cache: "no-store",
-      });
-      const payload = (await res.json().catch(() => ({}))) as {
-        period?: PayrollPeriodView;
-        error?: string;
-      };
-      if (!res.ok || !payload.period) {
-        throw new Error(payload.error ?? "Failed to load payroll");
+  const loadPayroll = useCallback(
+    async (opts?: { year?: number; month?: number; supplierId?: string }) => {
+      const y = opts?.year ?? year;
+      const m = opts?.month ?? month;
+      const sup = opts?.supplierId ?? supplierId;
+      const sp = new URLSearchParams({ year: String(y), month: String(m) });
+      if (sup) sp.set("supplierId", sup);
+      const res = await fetch(`/api/payroll/periods?${sp.toString()}`);
+      if (res.ok) {
+        setData(await res.json());
+        setAdjEdits({});
       }
-      setPeriod(payload.period);
-      setYear(payload.period.year);
-      setMonth(payload.period.month);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load payroll");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [year, month, supplierId]
+  );
 
-  function shiftMonth(delta: number) {
-    const dt = new Date(Date.UTC(year, month - 1 + delta, 1));
-    loadPeriod(dt.getUTCFullYear(), dt.getUTCMonth() + 1);
-  }
-
-  async function handleGeneratePreview() {
-    setError(null);
-    setNotice(null);
+  async function calculatePayroll() {
     setBusy(true);
+    setNotice(null);
     try {
       const res = await fetch("/api/payroll/periods/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ year, month }),
       });
-      const payload = (await res.json().catch(() => ({}))) as {
-        period?: PayrollPeriodView;
-        error?: string;
-      };
-      if (!res.ok || !payload.period) {
-        setError(payload.error ?? "Failed to generate preview");
+      const json = await res.json();
+      if (!res.ok) {
+        setNotice({ type: "err", text: json.error ?? "Could not calculate payroll." });
         return;
       }
-      setPeriod(payload.period);
-      setNotice(
-        payload.period.validationSummary?.blockerCount
-          ? `Preview updated with ${payload.period.validationSummary.blockerCount} blocker(s) requiring resolution.`
-          : "Payroll preview generated and ready for review."
+      setData(json);
+      setSupplierId("");
+      setAdjEdits({});
+      setNotice({
+        type: "ok",
+        text: `Calculated payroll for ${json.totals.workerCount} worker${json.totals.workerCount === 1 ? "" : "s"}. Manual additions, deductions, and refreshments were preserved.`,
+      });
+    } catch {
+      setNotice({ type: "err", text: "Network error while calculating payroll." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveAdjustment(it: PayrollItemView) {
+    const edit = adjEdits[it.id];
+    if (!edit) return;
+    setSavingItemId(it.id);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/payroll/items/${it.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(edit),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setNotice({ type: "err", text: json.error ?? "Could not update adjustment." });
+        return;
+      }
+      setAdjEdits((prev) => {
+        const copy = { ...prev };
+        delete copy[it.id];
+        return copy;
+      });
+      await loadPayroll();
+    } finally {
+      setSavingItemId(null);
+    }
+  }
+
+  async function runAction(action: "approve" | "lock" | "reopen") {
+    if (!data.period) return;
+    if (action === "reopen") {
+      const confirmed = window.confirm(
+        "Reopen this locked payroll month? This will allow editing adjustments and roster entries again."
       );
-    } finally {
-      setBusy(false);
+      if (!confirmed) return;
     }
-  }
-
-  async function handleApprove() {
-    if (!period.id) return;
-    setError(null);
-    setNotice(null);
     setBusy(true);
-    try {
-      const res = await fetch(`/api/payroll/periods/${period.id}/approve`, {
-        method: "POST",
-      });
-      const payload = (await res.json().catch(() => ({}))) as {
-        period?: PayrollPeriodView;
-        error?: string;
-      };
-      if (!res.ok || !payload.period) {
-        setError(payload.error ?? "Unable to approve payroll");
-        return;
-      }
-      setPeriod(payload.period);
-      setNotice("Payroll approved. Lock when ready to freeze snapshots.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleLock() {
-    if (!period.id) return;
-    setConfirmLockOpen(false);
-    setError(null);
     setNotice(null);
-    setBusy(true);
     try {
-      const res = await fetch(`/api/payroll/periods/${period.id}/lock`, {
-        method: "POST",
-      });
-      const payload = (await res.json().catch(() => ({}))) as {
-        period?: PayrollPeriodView;
-        error?: string;
-      };
-      if (!res.ok || !payload.period) {
-        setError(payload.error ?? "Unable to lock payroll");
-        return;
-      }
-      setPeriod(payload.period);
-      setNotice("Payroll finalized and locked for this month.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleReopen() {
-    if (!period.id) return;
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/payroll/periods/${period.id}/reopen`, {
+      const res = await fetch(`/api/payroll/periods/${data.period.id}/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: reopenReason }),
+        body: JSON.stringify(action === "reopen" ? { reason: "Reopened by administrator" } : {}),
       });
-      const payload = (await res.json().catch(() => ({}))) as {
-        period?: PayrollPeriodView;
-        error?: string;
-      };
-      if (!res.ok || !payload.period) {
-        setError(payload.error ?? "Unable to reopen payroll");
+      const json = await res.json();
+      if (!res.ok) {
+        setNotice({ type: "err", text: json.error ?? `Could not ${action} payroll.` });
         return;
       }
-      setReopenOpen(false);
-      setReopenReason("");
-      setPeriod(payload.period);
-      setNotice("Payroll reopened to DRAFT and recorded in audit log.");
+      await loadPayroll();
+      setNotice({
+        type: "ok",
+        text:
+          action === "approve"
+            ? "Payroll approved and ready to lock."
+            : action === "lock"
+              ? "Payroll finalized and locked."
+              : "Payroll reopened for review.",
+      });
     } finally {
       setBusy(false);
     }
   }
 
-  const departments = useMemo(() => {
-    const set = new Set<string>();
-    for (const i of period.items) if (i.department) set.add(i.department);
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [period.items]);
-
-  const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return period.items.filter((item) => {
-      if (department && item.department !== department) return false;
-      if (q) {
-        const hit =
-          item.employeeCode.toLowerCase().includes(q) ||
-          item.fullName.toLowerCase().includes(q) ||
-          (item.department?.toLowerCase().includes(q) ?? false);
-        if (!hit) return false;
-      }
-      return true;
-    });
-  }, [period.items, search, department]);
-
-  const blockers = period.validationSummary?.employeesWithBlockers ?? [];
-  const warnings = period.validationSummary?.employeesWithWarnings ?? [];
-  const closeStep = getCloseStep(period.status);
+  const isLocked = data.period?.status === "LOCKED";
+  const exportQs = new URLSearchParams({ year: String(year), month: String(month) });
+  if (supplierId) exportQs.set("supplierId", supplierId);
 
   return (
-    <div className="space-y-5">
-      {/* Header & Close Actions */}
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-foreground">
-              Monthly Payroll
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[22px] font-bold tracking-[-0.02em] text-foreground">
+              Monthly Payroll — {data.monthLabel}
             </h1>
-            <Badge dot variant={statusVariant(period.status)}>
-              {period.status.replaceAll("_", " ")}
-            </Badge>
-          </div>
-          <p className="text-[13px] text-muted font-mono">
-            {period.periodStart} → {period.periodEnd}
-            {period.lockedBy && (
-              <span className="ml-2 font-sans text-subtle">
-                · Locked by {period.lockedBy}
-              </span>
+            {data.period && (
+              <Badge
+                variant={
+                  data.period.status === "LOCKED"
+                    ? "success"
+                    : data.period.status === "APPROVED"
+                      ? "brand"
+                      : data.period.status === "NEEDS_REVIEW"
+                        ? "warning"
+                        : "default"
+                }
+              >
+                {data.period.status.replace("_", " ")}
+              </Badge>
             )}
+          </div>
+          <p className="mt-1 text-[13.5px] text-muted">
+            Supplier-grouped salaries calculated from ETAS hours and paid OFF days with inline Addition, Deduction, and Refreshment editing.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center overflow-hidden rounded-[7px] border border-border-strong bg-surface shadow-[0_1px_1px_rgba(14,17,22,0.04)]">
-            <button
-              type="button"
-              onClick={() => shiftMonth(-1)}
-              className="border-r border-border px-2.5 py-2 text-muted hover:bg-surface-hover hover:text-foreground cursor-pointer"
-              aria-label="Previous month"
-              disabled={loading || busy}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="min-w-[136px] px-3 text-center text-[13px] font-semibold text-foreground">
-              {MONTH_NAMES[month - 1]} {year}
-            </span>
-            <button
-              type="button"
-              onClick={() => shiftMonth(1)}
-              className="border-l border-border px-2.5 py-2 text-muted hover:bg-surface-hover hover:text-foreground cursor-pointer"
-              aria-label="Next month"
-              disabled={loading || busy}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-
-          {period.status !== "LOCKED" && (
-            <Button onClick={handleGeneratePreview} disabled={busy || loading}>
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              {period.id ? "Recalculate" : "Generate Preview"}
-            </Button>
-          )}
-
-          {period.status === "READY_FOR_REVIEW" && (
-            <Button variant="dark" onClick={handleApprove} disabled={busy}>
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-              Approve Payroll
-            </Button>
-          )}
-
-          {period.status === "APPROVED" && (
-            <Button variant="dark" onClick={() => setConfirmLockOpen(true)} disabled={busy}>
-              <Lock className="h-3.5 w-3.5" />
-              Lock Period
-            </Button>
-          )}
-
-          {(period.status === "LOCKED" || period.status === "APPROVED") && (
-            <Button
-              variant="secondary"
-              onClick={() => setReopenOpen(true)}
-              disabled={busy}
-            >
-              <LockOpen className="h-3.5 w-3.5" />
-              Reopen
+          <Select
+            className="w-[135px]"
+            value={String(month)}
+            onChange={(e) => {
+              const m = Number(e.target.value);
+              setMonth(m);
+              loadPayroll({ month: m });
+            }}
+          >
+            {MONTHS.map((name, idx) => (
+              <option key={name} value={String(idx + 1)}>
+                {name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            className="w-[96px]"
+            value={String(year)}
+            onChange={(e) => {
+              const y = Number(e.target.value);
+              setYear(y);
+              loadPayroll({ year: y });
+            }}
+          >
+            {[2024, 2025, 2026, 2027, 2028].map((y) => (
+              <option key={y} value={String(y)}>
+                {y}
+              </option>
+            ))}
+          </Select>
+          {!isLocked && (
+            <Button onClick={calculatePayroll} disabled={busy}>
+              <Calculator className="h-4 w-4" />
+              {busy
+                ? "Calculating…"
+                : data.period
+                  ? "Recalculate"
+                  : "Calculate Payroll"}
             </Button>
           )}
         </div>
       </div>
 
-      {/* Horizontal Payroll Close Pipeline Stepper */}
-      <div className="grid grid-cols-2 divide-x divide-y divide-border overflow-hidden rounded-[9px] border border-border bg-surface text-[12px] sm:grid-cols-4 sm:divide-y-0">
-        {[
-          { num: 1, label: "Calculate Preview" },
-          { num: 2, label: "Clear Blockers" },
-          { num: 3, label: "Approve Totals" },
-          { num: 4, label: "Finalize & Lock" },
-        ].map((step) => {
-          const done = closeStep > step.num;
-          const active = closeStep === step.num;
-          return (
-            <div
-              key={step.num}
-              className={`flex items-center gap-2.5 px-4 py-2.5 ${
-                active ? "bg-brand-soft/60" : ""
-              }`}
-            >
-              <span
-                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10.5px] font-bold ${
-                  done
-                    ? "bg-success text-white"
-                    : active
-                      ? "bg-brand text-white"
-                      : "border border-border-strong bg-surface-muted text-subtle"
-                }`}
-              >
-                {done ? <Check className="h-3 w-3" strokeWidth={2.5} /> : step.num}
-              </span>
-              <span
-                className={`truncate font-semibold ${
-                  done || active ? "text-foreground" : "text-subtle"
-                }`}
-              >
-                {step.label}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      {error && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-[8px] border border-danger-border bg-danger-soft px-4 py-3 text-[13px] font-medium text-danger"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
       {notice && (
         <div
-          role="status"
-          className="flex items-center gap-2 rounded-[8px] border border-success-border bg-success-soft px-4 py-3 text-[13px] font-medium text-success"
+          className={`flex items-center gap-2 rounded-[8px] border px-4 py-3 text-[13px] ${
+            notice.type === "ok"
+              ? "border-success/30 bg-success-soft text-success"
+              : "border-danger/30 bg-danger-soft text-danger"
+          }`}
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{notice}</span>
+          {notice.type === "ok" && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+          {notice.text}
         </div>
       )}
 
-      {/* Blockers & Warnings */}
-      {blockers.length > 0 && (
-        <div className="space-y-2 rounded-[9px] border border-danger-border bg-danger-soft px-4 py-3.5">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-danger">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>
-              Approval blocked — {period.validationSummary?.blockerCount} issue(s) across {blockers.length} employee(s)
-            </span>
-          </div>
-          <ul className="list-disc space-y-1 pl-6 text-[12px] text-danger">
-            {blockers.slice(0, 12).map((b) => (
-              <li key={b.employeeId}>
-                <strong>
-                  {b.employeeCode} · {b.fullName}:
-                </strong>{" "}
-                {b.messages.join(" ")}
-              </li>
-            ))}
-          </ul>
-          {blockers.length > 12 && (
-            <p className="pl-6 text-[12px] text-danger">
-              …and {blockers.length - 12} more employee(s). Resolve missing attendance or salaries and recalculate.
-            </p>
-          )}
-        </div>
-      )}
-
-      {warnings.length > 0 && (
-        <div className="space-y-1.5 rounded-[9px] border border-warning-border bg-warning-soft px-4 py-3">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-warning">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>
-              Review warnings ({period.validationSummary?.warningCount})
-            </span>
-          </div>
-          <ul className="list-disc space-y-1 pl-6 text-[12px] text-warning">
-            {warnings.slice(0, 8).map((w) => (
-              <li key={w.employeeId}>
-                <strong>
-                  {w.employeeCode} · {w.fullName}:
-                </strong>{" "}
-                {w.messages.join(" ")}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* High-Contrast Totals Ledger Strip */}
-      <div className="grid grid-cols-2 divide-x divide-y divide-border overflow-hidden rounded-[10px] border border-border bg-surface shadow-[0_1px_2px_rgba(14,17,22,0.03)] lg:grid-cols-5 lg:divide-y-0">
-        <div className="px-4 py-4">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted">
-            Employees
-          </div>
-          <div className="mt-1.5 text-[22px] font-semibold leading-none tabular-nums text-foreground">
-            {period.totals.employeeCount}
-          </div>
-        </div>
-        <div className="px-4 py-4">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted">
-            Basic Salary
-          </div>
-          <div className="mt-1.5 text-[18px] font-semibold leading-none tabular-nums text-foreground">
-            {formatQAR(period.totals.basicSalaryTotal)}
-          </div>
-        </div>
-        <div className="px-4 py-4">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted">
-            Deductions
-          </div>
-          <div className="mt-1.5 text-[18px] font-semibold leading-none tabular-nums text-danger">
-            −{formatQAR(period.totals.absenceDeductionTotal)}
-          </div>
-        </div>
-        <div className="px-4 py-4">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted">
-            Approved OT ({formatMinutesLabel(period.totals.overtimeMinutesTotal)})
-          </div>
-          <div className="mt-1.5 text-[18px] font-semibold leading-none tabular-nums text-success">
-            +{formatQAR(period.totals.overtimeAmountTotal)}
-          </div>
-        </div>
-        <div className="col-span-2 bg-rail px-5 py-4 text-white lg:col-span-1">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#7aa2ff]">
-            Net Payroll Total
-          </div>
-          <div className="mt-1.5 text-[20px] font-semibold leading-none tabular-nums">
-            {formatQAR(period.totals.netSalaryTotal)}
-          </div>
-        </div>
-      </div>
-
-      {/* Unified Payroll Table Card */}
-      <div className="overflow-hidden rounded-[10px] border border-border bg-surface shadow-[0_1px_2px_rgba(14,17,22,0.03)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-muted/50 px-4 py-3">
-          <div className="flex flex-1 flex-wrap items-center gap-2">
-            <div className="relative min-w-[220px] flex-1 max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search ID, name, department..."
-                className="h-8 pl-8 text-[12.5px]"
-              />
-            </div>
-            <div className="w-44">
-              <Select
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                className="h-8 text-[12.5px]"
+      {/* Supplier Filter Tabs & Export Actions */}
+      {data.period && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSupplierId("");
+                loadPayroll({ supplierId: "" });
+              }}
+              className={`rounded-[6px] border px-3 py-1.5 text-[12px] font-semibold cursor-pointer ${
+                supplierId === ""
+                  ? "border-[#101218] bg-[#101218] text-white"
+                  : "border-border-strong bg-surface text-secondary hover:bg-surface-hover"
+              }`}
+            >
+              All Suppliers ({data.supplierSummaries.reduce((a, b) => a + b.workerCount, 0)})
+            </button>
+            {data.supplierSummaries.map((g) => (
+              <button
+                key={g.supplierId}
+                type="button"
+                onClick={() => {
+                  setSupplierId(g.supplierId);
+                  loadPayroll({ supplierId: g.supplierId });
+                }}
+                className={`rounded-[6px] border px-3 py-1.5 text-[12px] font-semibold cursor-pointer ${
+                  supplierId === g.supplierId
+                    ? "border-brand bg-brand text-white"
+                    : "border-border-strong bg-surface text-secondary hover:bg-surface-hover"
+                }`}
               >
-                <option value="">All departments</option>
-                {departments.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </Select>
-            </div>
+                {g.supplierName} ({g.workerCount})
+              </button>
+            ))}
           </div>
 
-          {period.id && period.items.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex overflow-hidden rounded-[6px] border border-border-strong bg-surface">
-                <a
-                  href={`/api/reports/payroll?year=${year}&month=${month}&format=pdf`}
-                  className="inline-flex h-8 items-center gap-1 border-r border-border px-2.5 text-[11.5px] font-semibold text-secondary hover:bg-surface-hover hover:text-foreground"
-                >
-                  <Download className="h-3 w-3" /> PDF
-                </a>
-                <a
-                  href={`/api/reports/payroll?year=${year}&month=${month}&format=xlsx`}
-                  className="inline-flex h-8 items-center gap-1 border-r border-border px-2.5 text-[11.5px] font-semibold text-secondary hover:bg-surface-hover hover:text-foreground"
-                >
-                  <Download className="h-3 w-3" /> XLSX
-                </a>
-                <a
-                  href={`/api/reports/payroll?year=${year}&month=${month}&format=csv`}
-                  className="inline-flex h-8 items-center gap-1 px-2.5 text-[11.5px] font-semibold text-secondary hover:bg-surface-hover hover:text-foreground"
-                >
-                  <Download className="h-3 w-3" /> CSV
-                </a>
-              </div>
-              <a
-                href={`/api/payroll/periods/${period.id}/payslips/zip`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-brand-border bg-brand-soft px-3 text-[11.5px] font-semibold text-brand hover:bg-[#e1e8ff]"
-              >
-                <FileArchive className="h-3.5 w-3.5" />
-                Payslips ZIP
-              </a>
-            </div>
-          )}
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={`/api/reports/payroll?${exportQs.toString()}&format=xlsx`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-border-strong bg-surface px-3 text-[12px] font-medium text-foreground hover:bg-surface-hover"
+            >
+              <Download className="h-3.5 w-3.5 text-brand" />
+              Excel Workbook
+            </a>
+            <a
+              href={`/api/reports/payroll?${exportQs.toString()}&format=pdf`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-border-strong bg-surface px-3 text-[12px] font-medium text-foreground hover:bg-surface-hover"
+            >
+              <FileText className="h-3.5 w-3.5 text-brand" />
+              Register PDF
+            </a>
+            <a
+              href={`/api/payroll/periods/${data.period.id}/payslips/zip${supplierId ? `?supplierId=${supplierId}` : ""}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-border-strong bg-surface px-3 text-[12px] font-medium text-foreground hover:bg-surface-hover"
+            >
+              <FileArchive className="h-3.5 w-3.5 text-brand" />
+              Payslips ZIP
+            </a>
+            {(data.period.status === "DRAFT" || data.period.status === "NEEDS_REVIEW") && (
+              <Button size="sm" variant="secondary" onClick={() => runAction("approve")} disabled={busy}>
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Approve
+              </Button>
+            )}
+            {data.period.status === "APPROVED" && (
+              <Button size="sm" onClick={() => runAction("lock")} disabled={busy}>
+                <Lock className="h-3.5 w-3.5" />
+                Lock Payroll
+              </Button>
+            )}
+            {isLocked && (
+              <Button size="sm" variant="secondary" onClick={() => runAction("reopen")} disabled={busy}>
+                <Unlock className="h-3.5 w-3.5" />
+                Reopen
+              </Button>
+            )}
+          </div>
         </div>
+      )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead className="border-b border-border bg-surface-muted/80">
-              <tr>
-                <th className="px-4 py-2.5 th-label">Employee</th>
-                <th className="px-3 py-2.5 th-label text-right">Basic Salary</th>
-                <th className="px-3 py-2.5 th-label text-right">Pres</th>
-                <th className="px-3 py-2.5 th-label text-right">Abs</th>
-                <th className="px-3 py-2.5 th-label text-right">OFF</th>
-                <th className="px-3 py-2.5 th-label text-right">Deduction</th>
-                <th className="px-3 py-2.5 th-label text-right">Approved OT</th>
-                <th className="px-3 py-2.5 th-label text-right">Net Salary</th>
-                <th className="px-4 py-2.5 th-label text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border-subtle">
-              {loading ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-14 text-center">
-                    <Loader2 className="mx-auto h-5 w-5 animate-spin text-brand" />
-                  </td>
-                </tr>
-              ) : filteredItems.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-16 text-center">
-                    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface-muted text-subtle">
-                      <ReceiptText className="h-5 w-5" />
-                    </div>
-                    <p className="mt-3 text-[13.5px] font-semibold text-foreground">
-                      {period.id
-                        ? "No matching payroll rows"
-                        : `No payroll preview for ${MONTH_NAMES[month - 1]} ${year}`}
-                    </p>
-                    <p className="mt-1 text-[12.5px] text-muted">
-                      Click &ldquo;Generate Preview&rdquo; to calculate exact QAR salaries from attendance and approved overtime.
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                filteredItems.map((item) => {
-                  const hasBlocker = item.calculationBreakdown.issues.some(
-                    (i) => i.severity === "BLOCKER"
-                  );
-                  return (
-                    <tr
-                      key={item.id}
-                      className={
-                        hasBlocker
-                          ? "bg-danger-soft/35 hover:bg-danger-soft/55"
-                          : "hover:bg-surface-hover/60"
-                      }
-                    >
-                      <td className="px-4 py-2.5">
-                        <div className="text-[13px] font-semibold text-foreground">
-                          {item.fullName}
-                        </div>
-                        <div className="flex items-center gap-2 font-mono text-[11px] text-subtle">
-                          <span>{item.employeeCode}</span>
-                          {item.calculationBreakdown.unmarkedDays > 0 && (
-                            <span className="font-sans font-semibold text-danger">
-                              · {item.calculationBreakdown.unmarkedDays} unmarked
-                            </span>
+      {/* Totals Strip */}
+      {data.period && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            { label: "Basic / Base", value: data.totals.basicSalary },
+            { label: "OT Salary", value: data.totals.otSalary },
+            { label: "Additions", value: data.totals.addition },
+            {
+              label: "Deductions + Refr.",
+              value: (
+                Number(data.totals.deduction) + Number(data.totals.refreshment)
+              ).toFixed(2),
+            },
+            {
+              label: "Final Payable (Rounded)",
+              value: data.totals.finalSalaryRounded,
+              accent: true,
+            },
+          ].map((k) => (
+            <Card
+              key={k.label}
+              className={k.accent ? "border-brand bg-[#101218] text-white" : ""}
+            >
+              <CardContent className="p-4">
+                <div
+                  className={`text-[11px] font-medium uppercase tracking-[0.04em] ${
+                    k.accent ? "text-[#94a3b8]" : "text-muted"
+                  }`}
+                >
+                  {k.label}
+                </div>
+                <div className="mt-1 font-mono text-[19px] font-bold tabular-nums">
+                  QAR {money(k.value)}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* Detailed Payroll Table */}
+      <Card>
+        <CardContent className="p-0">
+          {!data.period || data.items.length === 0 ? (
+            <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+              <Calculator className="mb-3 h-8 w-8 text-subtle" />
+              <p className="text-[14px] font-semibold text-foreground">
+                Payroll has not been calculated for {data.monthLabel}
+              </p>
+              <p className="mt-1 max-w-md text-[12.5px] text-muted">
+                First upload ETAS hours on the ETAS Import page, then click &ldquo;Calculate Payroll&rdquo; above.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[12px]">
+                <thead className="border-b border-border bg-surface-muted/80 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-muted">
+                  <tr>
+                    <th className="px-3 py-2.5">Worker</th>
+                    <th className="px-3 py-2.5">Supplier</th>
+                    <th className="px-3 py-2.5 text-right">Hrs</th>
+                    <th className="px-3 py-2.5 text-right">Days</th>
+                    <th className="px-3 py-2.5 text-right">Basic</th>
+                    <th className="px-3 py-2.5 text-right">OT</th>
+                    <th className="px-3 py-2.5 text-right">Addition</th>
+                    <th className="px-3 py-2.5 text-right">Deduction</th>
+                    <th className="px-3 py-2.5 text-right">Refr.</th>
+                    <th className="px-3 py-2.5 text-right">Final (QAR)</th>
+                    <th className="px-3 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {data.items.map((it) => {
+                    const edit = adjEdits[it.id] ?? {
+                      addition: it.addition,
+                      deduction: it.deduction,
+                      refreshment: it.refreshment,
+                    };
+                    const isDirty = Boolean(adjEdits[it.id]);
+                    return (
+                      <tr key={it.id} className="hover:bg-surface-hover/40">
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-foreground">{it.fullName}</div>
+                          <div className="font-mono text-[10.5px] text-subtle">
+                            {it.tCardNo}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-muted">
+                          <div>{it.supplierName}</div>
+                          <div className="text-[10px] text-subtle">
+                            {it.salaryModel === "SPLIT_BASIC_OT" ? "Split+OT" : "All-In"}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                          {it.totalHours}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                          <div>{Number(it.totalDays).toFixed(2)}</div>
+                          <div className="text-[10px] text-subtle">
+                            {Number(it.presentDays).toFixed(1)}+{Number(it.offDays).toFixed(0)}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                          {money(it.basicSalary)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-muted">
+                          {it.salaryModel === "SPLIT_BASIC_OT" ? money(it.otSalary) : "—"}
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          <Input
+                            disabled={isLocked}
+                            className="h-7 w-[72px] text-right font-mono text-[11.5px]"
+                            value={edit.addition}
+                            onChange={(e) =>
+                              setAdjEdits((prev) => ({
+                                ...prev,
+                                [it.id]: { ...edit, addition: e.target.value },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          <Input
+                            disabled={isLocked}
+                            className="h-7 w-[72px] text-right font-mono text-[11.5px]"
+                            value={edit.deduction}
+                            onChange={(e) =>
+                              setAdjEdits((prev) => ({
+                                ...prev,
+                                [it.id]: { ...edit, deduction: e.target.value },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          <Input
+                            disabled={isLocked}
+                            className="h-7 w-[72px] text-right font-mono text-[11.5px]"
+                            value={edit.refreshment}
+                            onChange={(e) =>
+                              setAdjEdits((prev) => ({
+                                ...prev,
+                                [it.id]: { ...edit, refreshment: e.target.value },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                          <div className="font-bold text-foreground">
+                            {money(it.finalSalaryRounded)}
+                          </div>
+                          {it.exactFinalSalary !== it.finalSalaryRounded && (
+                            <div className="text-[10px] text-subtle">
+                              exact {money(it.exactFinalSalary)}
+                            </div>
                           )}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right text-[13px] tabular-nums text-secondary">
-                        {formatQAR(item.basicSalarySnapshot)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[12px] tabular-nums text-muted">
-                        {item.presentDays}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[12px] tabular-nums text-muted">
-                        {item.absentDays}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[12px] font-semibold tabular-nums text-brand">
-                        {item.weeklyOffDays}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right text-[13px] tabular-nums text-danger">
-                        {formatQAR(item.absenceDeduction)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right text-[13px] tabular-nums text-success">
-                        {formatQAR(item.overtimeAmount)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right text-[13.5px] font-semibold tabular-nums text-foreground">
-                        {formatQAR(item.netSalary)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setSelectedItem(item)}
-                          >
-                            <Calculator className="h-3.5 w-3.5 text-brand" />
-                            Explain
-                          </Button>
-                          {period.id && (
-                            <a
-                              href={`/api/payroll/periods/${period.id}/payslips/${item.employeeId}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-border-strong bg-surface text-secondary hover:bg-surface-hover hover:text-foreground"
-                              title="Download PDF Payslip"
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            {isDirty && (
+                              <Button
+                                size="sm"
+                                className="h-7 px-2 text-[11px]"
+                                disabled={savingItemId === it.id}
+                                onClick={() => saveAdjustment(it)}
+                              >
+                                Save
+                              </Button>
+                            )}
+                            <button
+                              type="button"
+                              title="View calculation steps"
+                              onClick={() => setExplainItem(it)}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-strong bg-surface text-muted hover:bg-surface-hover hover:text-brand cursor-pointer"
                             >
-                              <Download className="h-3.5 w-3.5" />
+                              <HelpCircle className="h-3.5 w-3.5" />
+                            </button>
+                            <a
+                              href={`/api/payroll/periods/${data.period!.id}/payslips/${it.employeeId}`}
+                              title="Download PDF Payslip"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-strong bg-surface text-muted hover:bg-surface-hover hover:text-brand"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
                             </a>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
-      {/* Receipt-Style Calculation Breakdown Modal */}
-      {selectedItem && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1116]/50 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[12px] border border-border bg-surface shadow-[0_24px_60px_-14px_rgba(14,17,22,0.35)]">
-            <div className="flex items-start justify-between border-b border-border px-6 py-4">
+      {/* Explain Calculation Modal */}
+      {explainItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1116]/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-lg rounded-[12px] border border-border bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div>
-                <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
-                  How was this salary calculated?
+                <h2 className="text-[15px] font-bold text-foreground">
+                  {explainItem.fullName}
                 </h2>
-                <p className="mt-0.5 text-[12px] text-muted">
-                  <span className="font-mono font-semibold text-secondary">
-                    {selectedItem.employeeCode}
-                  </span>{" "}
-                  · {selectedItem.fullName} · {MONTH_NAMES[month - 1]} {year}
+                <p className="text-[12px] text-muted">
+                  {explainItem.tCardNo} · {explainItem.supplierName} ·{" "}
+                  {explainItem.salaryModel === "SPLIT_BASIC_OT"
+                    ? "Split Basic + OT"
+                    : "All-In Daily Rate"}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedItem(null)}
-                className="rounded-[6px] p-1.5 text-subtle hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                onClick={() => setExplainItem(null)}
+                className="rounded-md p-1 text-subtle hover:bg-surface-hover"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-
-            <div className="space-y-5 overflow-y-auto p-6 text-[12.5px]">
-              <div className="grid grid-cols-2 divide-x divide-y divide-border overflow-hidden rounded-[8px] border border-border bg-surface-muted/50 sm:grid-cols-3 sm:divide-y-0">
-                <div className="p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted">
-                    Basic Salary
-                  </div>
-                  <div className="mt-1 font-semibold tabular-nums text-foreground">
-                    {formatQAR(selectedItem.basicSalarySnapshot)}
-                  </div>
-                </div>
-                <div className="p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted">
-                    Calculation Basis
-                  </div>
-                  <div className="mt-1 font-mono font-semibold tabular-nums text-foreground">
-                    {selectedItem.divisorSnapshot} days
-                  </div>
-                </div>
-                <div className="p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted">
-                    Daily Rate
-                  </div>
-                  <div className="mt-1 font-mono font-semibold tabular-nums text-foreground">
-                    {formatQAR(selectedItem.dailyRateSnapshot)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-[8px] border border-border-subtle bg-surface-muted/30 px-4 py-3 text-[12px] sm:grid-cols-4">
-                <div>
-                  <span className="text-subtle">Present:</span>{" "}
-                  <strong className="tabular-nums text-foreground">
-                    {selectedItem.presentDays}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-subtle">Absent:</span>{" "}
-                  <strong className="tabular-nums text-danger">
-                    {selectedItem.absentDays}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-subtle">Weekly OFF:</span>{" "}
-                  <strong className="tabular-nums text-brand">
-                    {selectedItem.weeklyOffDays} (paid)
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-subtle">Leave (P/U):</span>{" "}
-                  <strong className="tabular-nums text-foreground">
-                    {selectedItem.paidLeaveDays}/{selectedItem.unpaidLeaveDays}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                  Calculation Summary
-                </div>
-                <div className="divide-y divide-border-subtle rounded-[8px] border border-border">
-                  {selectedItem.calculationBreakdown.steps.map((step, i) => (
-                    <div
-                      key={i}
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
-                    >
-                      <div>
-                        <div className="font-semibold text-foreground">
-                          {step.label}
-                        </div>
-                        <div className="font-mono text-[11px] text-subtle">
-                          {step.formula}
-                        </div>
-                      </div>
-                      <div className="font-mono font-semibold tabular-nums text-foreground">
-                        {step.result}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {selectedItem.calculationBreakdown.unmarkedDates.length > 0 && (
-                <div className="rounded-[8px] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[12px] text-danger">
-                  <strong>Unmarked dates blocking finalization:</strong>{" "}
-                  <span className="font-mono">
-                    {selectedItem.calculationBreakdown.unmarkedDates.join(", ")}
-                  </span>
-                </div>
-              )}
-
-              {selectedItem.calculationBreakdown.approvedOvertimeItems.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                    Included Approved Overtime
-                  </div>
-                  <div className="divide-y divide-border-subtle rounded-[8px] border border-border text-[12px]">
-                    {selectedItem.calculationBreakdown.approvedOvertimeItems.map(
-                      (ot) => (
-                        <div
-                          key={ot.id}
-                          className="flex items-center justify-between px-4 py-2"
-                        >
-                          <span className="font-mono text-muted">
-                            {ot.date} · {ot.category} · {ot.durationMinutes}m ({ot.method})
-                          </span>
-                          <span className="font-semibold tabular-nums text-foreground">
-                            {formatQAR(ot.amount)}
-                          </span>
-                        </div>
-                      )
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rail-border bg-rail px-6 py-4 text-white">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#7aa2ff]">
-                  Net Salary Payable
-                </div>
-                <div className="text-[20px] font-semibold tabular-nums">
-                  {formatQAR(selectedItem.netSalary)}
-                </div>
-              </div>
-              {period.id && (
-                <a
-                  href={`/api/payroll/periods/${period.id}/payslips/${selectedItem.employeeId}`}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[7px] bg-brand px-4 text-[12.5px] font-semibold text-white hover:bg-brand-hover"
+            <div className="space-y-2.5 px-5 py-4">
+              {explainItem.steps.map((st, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start justify-between gap-3 border-b border-border-subtle pb-2 last:border-0"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  Download PDF Payslip
-                </a>
-              )}
+                  <div>
+                    <div className="text-[12.5px] font-semibold text-foreground">
+                      {st.label}
+                    </div>
+                    <div className="font-mono text-[11px] text-muted">{st.formula}</div>
+                  </div>
+                  <div className="font-mono text-[12.5px] font-bold text-foreground text-right whitespace-nowrap">
+                    {st.result}
+                  </div>
+                </div>
+              ))}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Lock Modal */}
-      {confirmLockOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1116]/50 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-[12px] border border-border bg-surface p-6 shadow-[0_20px_50px_-12px_rgba(14,17,22,0.28)]">
-            <h2 className="text-[15px] font-semibold text-foreground">
-              Lock {MONTH_NAMES[month - 1]} {year} payroll?
-            </h2>
-            <p className="text-[13px] leading-relaxed text-muted">
-              Locking finalizes this month&apos;s salaries, attendance, and overtime. Future salary or rate changes will not affect finalized figures.
-            </p>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setConfirmLockOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button variant="dark" size="sm" onClick={handleLock}>
-                <Lock className="h-3.5 w-3.5" />
-                Confirm Lock
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reopen Modal */}
-      {reopenOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1116]/50 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-[12px] border border-border bg-surface p-6 shadow-[0_20px_50px_-12px_rgba(14,17,22,0.28)]">
-            <h2 className="text-[15px] font-semibold text-foreground">
-              Reopen {MONTH_NAMES[month - 1]} {year} payroll
-            </h2>
-            <p className="text-[13px] text-muted">
-              Provide a clear reason. This change will be recorded in the history log.
-            </p>
-            <div className="space-y-1.5">
-              <Label htmlFor="reopen-reason">Reason *</Label>
-              <Textarea
-                id="reopen-reason"
-                value={reopenReason}
-                onChange={(e) => setReopenReason(e.target.value)}
-                placeholder="e.g. Correcting late-reported overtime entry..."
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setReopenOpen(false);
-                  setReopenReason("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={reopenReason.trim().length < 5 || busy}
-                onClick={handleReopen}
-              >
-                Reopen to Draft
+            <div className="flex justify-end border-t border-border px-5 py-3">
+              <Button variant="secondary" size="sm" onClick={() => setExplainItem(null)}>
+                Close
               </Button>
             </div>
           </div>

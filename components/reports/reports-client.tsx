@@ -1,241 +1,157 @@
 "use client";
 
 import { useState } from "react";
-import { Download } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import {
+  Bell,
+  CalendarDays,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Users,
+} from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
-import { EmployeeCombobox } from "@/components/ui/employee-combobox";
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
 
 export function ReportsClient({
   defaultYear,
   defaultMonth,
-  todayIso,
-  employees,
+  suppliers,
 }: {
   defaultYear: number;
   defaultMonth: number;
-  todayIso: string;
-  employees: Array<{
-    id: string;
-    employeeCode: string;
-    fullName: string;
-    department?: string | null;
-  }>;
+  suppliers: Array<{ id: string; name: string }>;
 }) {
-  const [year, setYear] = useState(String(defaultYear));
-  const [month, setMonth] = useState(String(defaultMonth));
-  const [dailyDate, setDailyDate] = useState(todayIso);
-  const [employeeId, setEmployeeId] = useState(employees[0]?.id ?? "");
+  const [year, setYear] = useState(defaultYear);
+  const [month, setMonth] = useState(defaultMonth);
+  const [supplierId, setSupplierId] = useState("");
 
-  const chip =
-    "inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-border-strong bg-surface px-3 text-[12px] font-semibold text-secondary shadow-[0_1px_1px_rgba(14,17,22,0.03)] transition-colors hover:border-brand-border hover:bg-brand-soft hover:text-brand";
+  const qs = new URLSearchParams({ year: String(year), month: String(month) });
+  if (supplierId) qs.set("supplierId", supplierId);
 
-  const sections = [
+  const cards = [
     {
-      heading: "Compensation & Payroll",
-      rows: [
-        {
-          title: "Monthly Payroll Report",
-          description:
-            "Consolidated basic salary, divisor, attendance counts, deductions, overtime, and net QAR salary.",
-          links: [
-            { label: "PDF", href: `/api/reports/payroll?year=${year}&month=${month}&format=pdf` },
-            { label: "XLSX", href: `/api/reports/payroll?year=${year}&month=${month}&format=xlsx` },
-            { label: "CSV", href: `/api/reports/payroll?year=${year}&month=${month}&format=csv` },
-          ],
-        },
-        {
-          title: "Overtime Ledger",
-          description:
-            "Complete overtime summary with hours worked, status, and QAR totals.",
-          links: [
-            { label: "XLSX", href: `/api/reports/overtime?year=${year}&month=${month}&format=xlsx` },
-            { label: "CSV", href: `/api/reports/overtime?year=${year}&month=${month}&format=csv` },
-          ],
-        },
-      ],
+      title: "Multi-Tab Payroll Workbook",
+      desc: "Summary sheet plus one dedicated Excel tab per supplier with hours, paid OFF, basic, OT, additions, deductions, refreshments, and rounded final salary.",
+      href: `/api/reports/payroll?${qs.toString()}&format=xlsx`,
+      format: "Excel (.xlsx)",
+      icon: FileSpreadsheet,
     },
     {
-      heading: "Attendance & Exceptions",
-      rows: [
-        {
-          title: "Monthly Attendance Summary",
-          description:
-            "Per-employee totals for present, absent, paid weekly OFF, leave, holiday, half-day, and unmarked days.",
-          links: [
-            { label: "XLSX", href: `/api/reports/attendance?type=summary&year=${year}&month=${month}&format=xlsx` },
-            { label: "CSV", href: `/api/reports/attendance?type=summary&year=${year}&month=${month}&format=csv` },
-          ],
-        },
-        {
-          title: `Daily Attendance Sheet (${dailyDate})`,
-          description:
-            "Every employee's recorded status, check-in/out times, overtime minutes, and notes for the selected date.",
-          links: [
-            { label: "XLSX", href: `/api/reports/attendance?type=daily&date=${dailyDate}&format=xlsx` },
-            { label: "CSV", href: `/api/reports/attendance?type=daily&date=${dailyDate}&format=csv` },
-          ],
-        },
-        {
-          title: "Individual Attendance History",
-          description:
-            "Day-by-day calendar status log for the selected employee and month.",
-          links: employeeId
-            ? [
-                {
-                  label: "XLSX",
-                  href: `/api/reports/attendance?type=individual&employeeId=${employeeId}&year=${year}&month=${month}&format=xlsx`,
-                },
-                {
-                  label: "CSV",
-                  href: `/api/reports/attendance?type=individual&employeeId=${employeeId}&year=${year}&month=${month}&format=csv`,
-                },
-              ]
-            : [],
-        },
-        {
-          title: "Absence & Unpaid Leave Report",
-          description:
-            "Lists employees with Absent, Unpaid Leave, or Half-Day records and exact dates.",
-          links: [
-            { label: "XLSX", href: `/api/reports/attendance?type=absence&year=${year}&month=${month}&format=xlsx` },
-            { label: "CSV", href: `/api/reports/attendance?type=absence&year=${year}&month=${month}&format=csv` },
-          ],
-        },
-        {
-          title: "Unmarked Attendance Audit",
-          description:
-            "Lists missing attendance dates per employee that need to be marked before payroll.",
-          links: [
-            { label: "XLSX", href: `/api/reports/attendance?type=unmarked&year=${year}&month=${month}&format=xlsx` },
-            { label: "CSV", href: `/api/reports/attendance?type=unmarked&year=${year}&month=${month}&format=csv` },
-          ],
-        },
-      ],
+      title: "Monthly Payroll Register",
+      desc: "Landscape print-ready payroll register PDF with grand totals for review and sign-off.",
+      href: `/api/reports/payroll?${qs.toString()}&format=pdf`,
+      format: "PDF",
+      icon: FileText,
     },
     {
-      heading: "Workforce Directory",
-      rows: [
-        {
-          title: "Complete Employee Directory",
-          description:
-            "Full staff roster with active basic monthly salary and normal-day overtime rule.",
-          links: [
-            { label: "XLSX", href: "/api/employees/export?format=xlsx" },
-            { label: "CSV", href: "/api/employees/export?format=csv" },
-          ],
-        },
-      ],
+      title: "Monthly Shift Roster",
+      desc: "Full 30/31-day color-coded roster sheet (7, 19, OFF, A, N) matching your monthly attendance format.",
+      href: `/api/reports/roster?${qs.toString()}`,
+      format: "Excel (.xlsx)",
+      icon: CalendarDays,
+    },
+    {
+      title: "ETAS Reconciliation Sheet",
+      desc: "Compare ETAS hours and present days against roster OFF, Absent, and No Duty days including mismatch notes.",
+      href: `/api/reports/payroll?${qs.toString()}&format=etas-xlsx`,
+      format: "Excel (.xlsx)",
+      icon: FileSpreadsheet,
+    },
+    {
+      title: "Document Expiry Report",
+      desc: "All active workers with Passport, QID / Visa, or MOI dates expired or expiring within your alert window.",
+      href: "/api/reports/expiry",
+      format: "Excel (.xlsx)",
+      icon: Bell,
+    },
+    {
+      title: "Employee Master Export",
+      desc: "Complete onboarding records including T-Card, RRC ID, supplier, department, dates, documents, and custom overrides.",
+      href: `/api/employees/export${supplierId ? `?supplierId=${supplierId}` : ""}`,
+      format: "Excel (.xlsx)",
+      icon: Users,
     },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-foreground">
-          Reports &amp; Exports
-        </h1>
-        <p className="text-[13px] text-muted">
-          Download payroll, attendance, and overtime reports in PDF, Excel (XLSX), or CSV format.
-        </p>
-      </div>
-
-      {/* Unified Parameter Bar */}
-      <div className="grid grid-cols-1 gap-4 rounded-[10px] border border-border bg-surface p-4 shadow-[0_1px_2px_rgba(14,17,22,0.03)] sm:grid-cols-2 lg:grid-cols-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="rep-year">Payroll / Report Year</Label>
-          <Input
-            id="rep-year"
-            type="number"
-            min={2000}
-            max={2100}
-            className="h-9 font-mono tabular-nums"
-            value={year}
-            onChange={(e) => setYear(e.target.value)}
-          />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[22px] font-bold tracking-[-0.02em] text-foreground">
+            Reports &amp; Exports
+          </h1>
+          <p className="mt-1 text-[13.5px] text-muted">
+            Download monthly Excel workbooks, PDF registers, shift rosters, and compliance lists.
+          </p>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="rep-month">Month</Label>
+
+        <div className="flex flex-wrap items-center gap-2">
           <Select
-            id="rep-month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
+            className="w-[140px]"
+            value={String(month)}
+            onChange={(e) => setMonth(Number(e.target.value))}
           >
-            {[
-              "January", "February", "March", "April", "May", "June",
-              "July", "August", "September", "October", "November", "December",
-            ].map((m, i) => (
-              <option key={m} value={String(i + 1)}>
-                {m}
+            {MONTHS.map((name, idx) => (
+              <option key={name} value={String(idx + 1)}>
+                {name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            className="w-[96px]"
+            value={String(year)}
+            onChange={(e) => setYear(Number(e.target.value))}
+          >
+            {[2024, 2025, 2026, 2027, 2028].map((y) => (
+              <option key={y} value={String(y)}>
+                {y}
+              </option>
+            ))}
+          </Select>
+          <Select
+            className="w-[180px]"
+            value={supplierId}
+            onChange={(e) => setSupplierId(e.target.value)}
+          >
+            <option value="">All Suppliers</option>
+            {suppliers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
               </option>
             ))}
           </Select>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="rep-date">Daily Sheet Date</Label>
-          <Input
-            id="rep-date"
-            type="date"
-            value={dailyDate}
-            onChange={(e) => setDailyDate(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="rep-emp">Employee (Individual Export)</Label>
-          <EmployeeCombobox
-            id="rep-emp"
-            employees={employees}
-            value={employeeId}
-            onChange={setEmployeeId}
-            placeholder="Search employee…"
-          />
-        </div>
       </div>
 
-      {/* Categorized Export Ledger */}
-      <div className="space-y-5">
-        {sections.map((section) => (
-          <div
-            key={section.heading}
-            className="overflow-hidden rounded-[10px] border border-border bg-surface shadow-[0_1px_2px_rgba(14,17,22,0.03)]"
-          >
-            <div className="border-b border-border bg-surface-muted/70 px-5 py-2.5 th-label">
-              {section.heading}
-            </div>
-            <div className="divide-y divide-border-subtle">
-              {section.rows.map((row) => (
-                <div
-                  key={row.title}
-                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-surface-hover/50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] font-semibold text-foreground">
-                      {row.title}
-                    </div>
-                    <div className="mt-0.5 text-[12.5px] text-muted">
-                      {row.description}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {row.links.length === 0 ? (
-                      <span className="text-[12px] text-subtle">
-                        Add an employee first
-                      </span>
-                    ) : (
-                      row.links.map((link) => (
-                        <a key={link.label} href={link.href} className={chip}>
-                          <Download className="h-3.5 w-3.5" />
-                          {link.label}
-                        </a>
-                      ))
-                    )}
-                  </div>
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {cards.map((c) => {
+          const Icon = c.icon;
+          return (
+            <Card key={c.title} className="flex flex-col justify-between">
+              <CardHeader className="pb-2">
+                <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-[8px] bg-brand-soft text-brand">
+                  <Icon className="h-4 w-4" />
                 </div>
-              ))}
-            </div>
-          </div>
-        ))}
+                <CardTitle className="text-[15px]">{c.title}</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col justify-between gap-4">
+                <p className="text-[12.5px] leading-relaxed text-muted">{c.desc}</p>
+                <a
+                  href={c.href}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-3 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-surface-hover"
+                >
+                  <Download className="h-4 w-4 text-brand" />
+                  Download {c.format}
+                </a>
+              </CardContent>
+            </Card>
+          );
+        })}
       </div>
     </div>
   );

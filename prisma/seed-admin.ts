@@ -133,21 +133,12 @@ async function main() {
           companyName: "Refined Radiance",
           currency: process.env.DEFAULT_CURRENCY || "QAR",
           timezone: process.env.COMPANY_TIMEZONE || "Asia/Qatar",
-          salaryDivisorMethod: "FIXED_30",
-          weeklyOffConfiguration: {
-            mode: "UNCONFIGURED",
-            description:
-              "Confirm 6-working-days / 1-paid-OFF-day rule in Settings before running payroll.",
-            offWeekdays: [],
-          },
-          enableHalfDay: true,
-          halfDayAbsenceWeight: "0.50",
-          publicHolidayPolicy: "PAID_NO_DEDUCTION",
-          overtimeRoundingMinutes: 1,
-          roundingMode: "HALF_UP",
-          roundingStage: "LINE_ITEM",
-          prorationPolicy: "BY_DIVISOR_DAYS",
-          policyConfirmed: false,
+          defaultDivisorDays: 30,
+          capTotalDaysAtDivisor: false,
+          roundFinalToWholeQar: true,
+          defaultShiftHours: "12.00",
+          defaultOtHoursShift: "4.00",
+          expiryAlertDaysBefore: 30,
         },
       });
 

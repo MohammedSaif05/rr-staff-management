@@ -37,3 +37,9 @@ next-env.d.ts
 *.age
 /backups/
 
+# Real employee/payroll spreadsheets (NEVER commit sensitive Excel files)
+*.xlsx
+*.xls
+*.xlsm
+
+

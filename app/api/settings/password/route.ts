@@ -6,7 +6,7 @@ import {
   requireAdminApi,
   verifySameOrigin,
 } from "@/lib/permissions/require-admin";
-import { changePasswordSchema } from "@/lib/validation/attendance";
+import { changePasswordSchema } from "@/lib/validation/v2";
 import { writeAuditLog } from "@/lib/audit/audit-log";
 
 export async function POST(request: Request) {

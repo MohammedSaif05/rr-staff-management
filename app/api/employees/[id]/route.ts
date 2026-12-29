@@ -4,12 +4,12 @@ import {
   requireAdminApi,
   verifySameOrigin,
 } from "@/lib/permissions/require-admin";
-import { updateEmployeeSchema } from "@/lib/validation/employee";
+import { employeeUpsertSchema } from "@/lib/validation/v2";
 import {
-  getEmployeeById,
-  ServiceError,
-  updateEmployee,
-} from "@/services/employee.service";
+  getEmployeeDetailV2,
+  updateEmployeeV2,
+} from "@/services/employee-v2.service";
+import { ServiceError } from "@/services/supplier.service";
 
 export async function GET(
   _request: Request,
@@ -18,16 +18,16 @@ export async function GET(
   try {
     await requireAdminApi();
     const { id } = await context.params;
-    const employee = await getEmployeeById(id);
+    const employee = await getEmployeeDetailV2(id);
     return NextResponse.json({ employee });
-  } catch (error) {
-    const authRes = authErrorResponse(error);
-    if (authRes) return authRes;
-    if (error instanceof ServiceError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+  } catch (err) {
+    if (err instanceof ServiceError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    console.error("GET /api/employees/[id] error:", error instanceof Error ? error.message : "Unknown");
-    return NextResponse.json({ error: "Unable to load employee" }, { status: 500 });
+    return (
+      authErrorResponse(err) ??
+      NextResponse.json({ error: "Could not load employee." }, { status: 500 })
+    );
   }
 }
 
@@ -38,33 +38,30 @@ export async function PATCH(
   if (!verifySameOrigin(request)) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
   }
-
   try {
-    const admin = await requireAdminApi();
+    const user = await requireAdminApi();
     const { id } = await context.params;
-    const body = await request.json().catch(() => null);
-    const parsed = updateEmployeeSchema.safeParse(body);
-
+    const body = await request.json();
+    const parsed = employeeUpsertSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        {
-          error: parsed.error.issues[0]?.message ?? "Invalid employee update",
-          issues: parsed.error.issues,
-        },
+        { error: parsed.error.issues[0]?.message ?? "Invalid employee details" },
         { status: 400 }
       );
     }
-
-    const employee = await updateEmployee(id, parsed.data, admin.id);
+    const employee = await updateEmployeeV2(
+      id,
+      parsed.data as unknown as Record<string, unknown>,
+      user.id
+    );
     return NextResponse.json({ employee });
-  } catch (error) {
-    const authRes = authErrorResponse(error);
-    if (authRes) return authRes;
-    if (error instanceof ServiceError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+  } catch (err) {
+    if (err instanceof ServiceError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    console.error("PATCH /api/employees/[id] error:", error instanceof Error ? error.message : "Unknown");
-    return NextResponse.json({ error: "Unable to update employee" }, { status: 500 });
+    return (
+      authErrorResponse(err) ??
+      NextResponse.json({ error: "Could not update employee." }, { status: 500 })
+    );
   }
 }
-

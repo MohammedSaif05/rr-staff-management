@@ -1,6 +1,7 @@
 import { requireAdminPage } from "@/lib/permissions/require-admin";
 import { prisma } from "@/lib/db/prisma";
 import { getTodayInQatar } from "@/lib/dates/qatar";
+import { getUnreadExpiryCount } from "@/services/expiry-notification.service";
 import { AppShell } from "@/components/layout/app-shell";
 
 export const dynamic = "force-dynamic";
@@ -11,12 +12,15 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const user = await requireAdminPage();
-  const settings = await prisma.companySettings
-    .findUnique({
-      where: { id: "default" },
-      select: { companyName: true },
-    })
-    .catch(() => null);
+  const [settings, unreadExpiryCount] = await Promise.all([
+    prisma.companySettings
+      .findUnique({
+        where: { id: "default" },
+        select: { companyName: true },
+      })
+      .catch(() => null),
+    getUnreadExpiryCount(),
+  ]);
 
   const todayIso = getTodayInQatar();
   const todayLabel = new Intl.DateTimeFormat("en-GB", {
@@ -37,9 +41,9 @@ export default async function DashboardLayout({
       }}
       companyName={settings?.companyName || "Refined Radiance"}
       todayLabel={todayLabel}
+      unreadExpiryCount={unreadExpiryCount}
     >
       {children}
     </AppShell>
   );
 }
-

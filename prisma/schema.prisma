@@ -17,77 +17,42 @@ enum EmploymentStatus {
   TERMINATED
 }
 
-enum AttendanceStatus {
-  PRESENT
+enum SalaryModel {
+  /// Model A: Basic Pool / 30 * Total Days + (Present * OT Hrs/Shift * OT Hourly Rate)
+  SPLIT_BASIC_OT
+  /// Model B: All-In Monthly Package / 30 * Total Days (no separate OT)
+  ALL_IN_DAILY
+}
+
+enum RosterShiftCode {
+  /// 7 = Morning 12-hour shift (07:00)
+  MORNING_7
+  /// 19 = Night 12-hour shift (19:00)
+  NIGHT_19
+  /// OFF = Paid weekly off day
+  OFF
+  /// A = Absent (unpaid)
   ABSENT
-  WEEKLY_OFF
-  PAID_LEAVE
-  UNPAID_LEAVE
-  PUBLIC_HOLIDAY
-  HALF_DAY
+  /// N = No Duty (unassigned/standby, unpaid)
+  NO_DUTY
 }
 
-enum OvertimeCategory {
-  NORMAL_DAY
-  WEEKLY_OFF
-  PUBLIC_HOLIDAY
-}
-
-enum OvertimeMethod {
-  FIXED_HOURLY
-  MANUAL_AMOUNT
-  SALARY_MULTIPLIER
-  FIXED_SHIFT
-}
-
-enum HourlyBaseMethod {
-  BASIC_DIV_DIVISOR_DIV_HOURS
-  FIXED_MONTHLY_HOURS
-}
-
-enum OvertimeStatus {
-  PENDING
-  APPROVED
-  REJECTED
-}
-
-enum SalaryDivisorMethod {
-  FIXED_30
-  ACTUAL_CALENDAR_DAYS
-  SCHEDULED_WORKING_DAYS
-  CUSTOM
-}
-
-enum PublicHolidayPolicy {
-  PAID_NO_DEDUCTION
-  FOLLOW_SCHEDULE
-}
-
-enum RoundingMode {
-  HALF_UP
-  HALF_EVEN
-  DOWN
-  UP
-}
-
-enum RoundingStage {
-  LINE_ITEM
-  FINAL_TOTAL_ONLY
-}
-
-enum ProrationPolicy {
-  BY_DIVISOR_DAYS
-  BY_CALENDAR_DAYS
-  BY_SCHEDULED_DAYS
-  NONE
+enum EtasBatchStatus {
+  PREVIEW
+  CONFIRMED
 }
 
 enum PayrollStatus {
   DRAFT
-  NEEDS_ATTENTION
-  READY_FOR_REVIEW
+  NEEDS_REVIEW
   APPROVED
   LOCKED
+}
+
+enum ExpiryDocType {
+  PASSPORT
+  QID
+  MOI
 }
 
 model User {
@@ -103,18 +68,15 @@ model User {
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   sessions               Session[]
-  salaryHistoriesCreated EmployeeSalaryHistory[] @relation("SalaryCreatedBy")
-  overtimeRulesCreated   EmployeeOvertimeRule[]  @relation("OvertimeRuleCreatedBy")
-  attendanceCreated      AttendanceRecord[]      @relation("AttendanceCreatedBy")
-  attendanceUpdated      AttendanceRecord[]      @relation("AttendanceUpdatedBy")
-  attendanceAuditLogs    AttendanceAuditLog[]    @relation("AttendanceAuditChangedBy")
-  overtimeCreated        OvertimeEntry[]         @relation("OvertimeCreatedBy")
-  overtimeApproved       OvertimeEntry[]         @relation("OvertimeApprovedBy")
-  payrollPeriodsCreated  PayrollPeriod[]         @relation("PayrollCreatedBy")
-  payrollPeriodsApproved PayrollPeriod[]         @relation("PayrollApprovedBy")
-  payrollPeriodsLocked   PayrollPeriod[]         @relation("PayrollLockedBy")
-  publicHolidaysCreated  PublicHoliday[]         @relation("PublicHolidayCreatedBy")
-  auditLogs              AuditLog[]              @relation("AuditActor")
+  rosterCreated          RosterEntry[]               @relation("RosterCreatedBy")
+  rosterUpdated          RosterEntry[]               @relation("RosterUpdatedBy")
+  rosterAuditLogs        RosterAuditLog[]            @relation("RosterAuditChangedBy")
+  etasBatchesUploaded    EtasImportBatch[]           @relation("EtasUploadedBy")
+  payrollPeriodsCreated  PayrollPeriod[]             @relation("PayrollCreatedBy")
+  payrollPeriodsApproved PayrollPeriod[]             @relation("PayrollApprovedBy")
+  payrollPeriodsLocked   PayrollPeriod[]             @relation("PayrollLockedBy")
+  acknowledgedAlerts     DocumentNotificationState[] @relation("AlertAcknowledgedBy")
+  auditLogs              AuditLog[]                  @relation("AuditActor")
 
   @@map("users")
 }
@@ -148,180 +110,211 @@ model LoginAttempt {
 }
 
 model CompanySettings {
-  id                      String              @id @default("default")
-  companyName             String              @default("Company Name") @map("company_name")
-  currency                String              @default("QAR")
-  timezone                String              @default("Asia/Qatar")
-  salaryDivisorMethod     SalaryDivisorMethod @default(FIXED_30) @map("salary_divisor_method")
-  customSalaryDivisor     Decimal?            @map("custom_salary_divisor") @db.Decimal(6, 2)
-  weeklyOffConfiguration  Json                @map("weekly_off_configuration")
-  enableHalfDay           Boolean             @default(true) @map("enable_half_day")
-  halfDayAbsenceWeight    Decimal             @default(0.50) @map("half_day_absence_weight") @db.Decimal(4, 2)
-  publicHolidayPolicy     PublicHolidayPolicy @default(PAID_NO_DEDUCTION) @map("public_holiday_policy")
-  overtimeRoundingMinutes Int                 @default(1) @map("overtime_rounding_minutes")
-  roundingMode            RoundingMode        @default(HALF_UP) @map("rounding_mode")
-  roundingStage           RoundingStage       @default(LINE_ITEM) @map("rounding_stage")
-  prorationPolicy         ProrationPolicy     @default(BY_DIVISOR_DAYS) @map("proration_policy")
-  policyConfirmed         Boolean             @default(false) @map("policy_confirmed")
-  createdAt               DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt               DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                    String   @id @default("default")
+  companyName           String   @default("Refined Radiance") @map("company_name")
+  currency              String   @default("QAR")
+  timezone              String   @default("Asia/Qatar")
+  defaultDivisorDays    Int      @default(30) @map("default_divisor_days")
+  capTotalDaysAtDivisor Boolean  @default(false) @map("cap_total_days_at_divisor")
+  roundFinalToWholeQar  Boolean  @default(true) @map("round_final_to_whole_qar")
+  defaultShiftHours     Decimal  @default(12.00) @map("default_shift_hours") @db.Decimal(5, 2)
+  defaultOtHoursShift   Decimal  @default(4.00) @map("default_ot_hours_shift") @db.Decimal(5, 2)
+  expiryAlertDaysBefore Int      @default(30) @map("expiry_alert_days_before")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("company_settings")
 }
 
-model PublicHoliday {
-  id          String   @id @default(cuid())
-  holidayDate DateTime @unique @map("holiday_date") @db.Date
-  name        String
-  isPaid      Boolean  @default(true) @map("is_paid")
-  createdById String   @map("created_by_id")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+model Supplier {
+  id                    String      @id @default(cuid())
+  name                  String      @unique
+  code                  String?     @unique
+  salaryModel           SalaryModel @default(ALL_IN_DAILY) @map("salary_model")
+  /// Total headline monthly package (e.g. 1200, 1300, 1400, 1500)
+  defaultMonthlyPackage Decimal     @default(1200.00) @map("default_monthly_package") @db.Decimal(12, 2)
+  /// Used by SPLIT_BASIC_OT (e.g. 1000.00 -> 1000 / 30 = 33.333333/day)
+  defaultBasicPool      Decimal?    @map("default_basic_pool") @db.Decimal(12, 2)
+  /// Optional explicit daily rate override (e.g. 33.33, 43.33, 46.66)
+  defaultDailyRate      Decimal?    @map("default_daily_rate") @db.Decimal(12, 6)
+  /// Used by SPLIT_BASIC_OT (e.g. 1.92, 3.84, 4.80 per OT hour)
+  defaultOtHourlyRate   Decimal?    @map("default_ot_hourly_rate") @db.Decimal(12, 4)
+  shiftHours            Decimal     @default(12.00) @map("shift_hours") @db.Decimal(5, 2)
+  otHoursPerShift       Decimal     @default(4.00) @map("ot_hours_per_shift") @db.Decimal(5, 2)
+  divisorDays           Int         @default(30) @map("divisor_days")
+  isActive              Boolean     @default(true) @map("is_active")
+  notes                 String?
+  createdAt             DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  createdBy User @relation("PublicHolidayCreatedBy", fields: [createdById], references: [id])
+  employees    Employee[]
+  etasBatches  EtasImportBatch[]
+  payrollItems PayrollItem[]
 
-  @@map("public_holidays")
+  @@index([isActive])
+  @@map("suppliers")
 }
 
 model Employee {
-  id                String           @id @default(cuid())
-  employeeCode      String           @unique @map("employee_code")
-  fullName          String           @map("full_name")
-  phone             String?
-  email             String?
-  department        String?
-  designation       String?
-  joiningDate       DateTime         @map("joining_date") @db.Date
-  leavingDate       DateTime?        @map("leaving_date") @db.Date
-  employmentStatus  EmploymentStatus @default(ACTIVE) @map("employment_status")
-  weeklyOffOverride Json?            @map("weekly_off_override")
-  notes             String?
-  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id               String           @id @default(cuid())
+  /// Primary ETAS match key (e.g. C24300)
+  tCardNo          String           @unique @map("t_card_no")
+  /// Optional internal Refined Radiance ID (e.g. R1111)
+  rrcIdNo          String?          @unique @map("rrc_id_no")
+  fullName         String           @map("full_name")
+  supplierId       String           @map("supplier_id")
+  department       String?
+  position         String           @default("CLEANER")
+  dateOfBirth      DateTime?        @map("date_of_birth") @db.Date
+  campEntryDate    DateTime?        @map("camp_entry_date") @db.Date
+  joiningDate      DateTime         @map("joining_date") @db.Date
+  newJoiningDate   DateTime?        @map("new_joining_date") @db.Date
+  leavingDate      DateTime?        @map("leaving_date") @db.Date
+  gender           String?
+  maritalStatus    String?          @map("marital_status")
+  nationality      String?
+  passportNo       String?          @map("passport_no")
+  passportValidity DateTime?        @map("passport_validity") @db.Date
+  qidNo            String?          @map("qid_no")
+  qidValidity      DateTime?        @map("qid_validity") @db.Date
+  moiExpiryDate    DateTime?        @map("moi_expiry_date") @db.Date
+  mobileNo         String?          @map("mobile_no")
+  hasInsurance     Boolean          @default(false) @map("has_insurance")
+  employmentStatus EmploymentStatus @default(ACTIVE) @map("employment_status")
+  remarks          String?
 
-  salaryHistories     EmployeeSalaryHistory[]
-  overtimeRules       EmployeeOvertimeRule[]
-  attendanceRecords   AttendanceRecord[]
-  attendanceAuditLogs AttendanceAuditLog[]
-  overtimeEntries     OvertimeEntry[]
+  // Optional per-employee overrides (null = inherit Supplier template)
+  overrideSalaryModel    SalaryModel? @map("override_salary_model")
+  overrideMonthlyPackage Decimal?     @map("override_monthly_package") @db.Decimal(12, 2)
+  overrideBasicPool      Decimal?     @map("override_basic_pool") @db.Decimal(12, 2)
+  overrideDailyRate      Decimal?     @map("override_daily_rate") @db.Decimal(12, 6)
+  overrideOtHourlyRate   Decimal?     @map("override_ot_hourly_rate") @db.Decimal(12, 4)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier            Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  rosterEntries       RosterEntry[]
+  rosterAuditLogs     RosterAuditLog[]
+  etasDailyEntries    EtasDailyEntry[]
+  etasMonthlySums     EtasMonthlySummary[]
   payrollItems        PayrollItem[]
+  notificationStates  DocumentNotificationState[]
 
+  @@index([supplierId])
   @@index([employmentStatus])
   @@index([department])
   @@index([fullName])
+  @@index([passportValidity])
+  @@index([qidValidity])
+  @@index([moiExpiryDate])
   @@map("employees")
 }
 
-model EmployeeSalaryHistory {
-  id                 String    @id @default(cuid())
-  employeeId         String    @map("employee_id")
-  basicMonthlySalary Decimal   @map("basic_monthly_salary") @db.Decimal(12, 2)
-  currency           String    @default("QAR")
-  effectiveFrom      DateTime  @map("effective_from") @db.Date
-  effectiveTo        DateTime? @map("effective_to") @db.Date
-  createdById        String    @map("created_by_id")
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+model RosterEntry {
+  id          String          @id @default(cuid())
+  employeeId  String          @map("employee_id")
+  rosterDate  DateTime        @map("roster_date") @db.Date
+  shiftCode   RosterShiftCode @map("shift_code")
+  notes       String?
+  version     Int             @default(1)
+  createdById String          @map("created_by_id")
+  updatedById String          @map("updated_by_id")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  employee     Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  createdBy    User          @relation("SalaryCreatedBy", fields: [createdById], references: [id])
-  payrollItems PayrollItem[]
+  employee  Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdBy User             @relation("RosterCreatedBy", fields: [createdById], references: [id])
+  updatedBy User             @relation("RosterUpdatedBy", fields: [updatedById], references: [id])
+  auditLogs RosterAuditLog[]
 
-  @@index([employeeId, effectiveFrom])
-  @@map("employee_salary_histories")
+  @@unique([employeeId, rosterDate])
+  @@index([rosterDate, shiftCode])
+  @@index([employeeId, rosterDate])
+  @@map("roster_entries")
 }
 
-model EmployeeOvertimeRule {
-  id               String            @id @default(cuid())
-  employeeId       String            @map("employee_id")
-  category         OvertimeCategory  @default(NORMAL_DAY)
-  method           OvertimeMethod    @default(FIXED_HOURLY)
-  fixedHourlyRate  Decimal?          @map("fixed_hourly_rate") @db.Decimal(12, 4)
-  multiplier       Decimal?          @db.Decimal(6, 4)
-  hourlyBaseMethod HourlyBaseMethod? @map("hourly_base_method")
-  fixedShiftAmount Decimal?          @map("fixed_shift_amount") @db.Decimal(12, 2)
-  effectiveFrom    DateTime          @map("effective_from") @db.Date
-  effectiveTo      DateTime?         @map("effective_to") @db.Date
-  createdById      String            @map("created_by_id")
-  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+model RosterAuditLog {
+  id            String          @id @default(cuid())
+  rosterEntryId String?         @map("roster_entry_id")
+  employeeId    String          @map("employee_id")
+  rosterDate    DateTime        @map("roster_date") @db.Date
+  oldShiftCode  RosterShiftCode? @map("old_shift_code")
+  newShiftCode  RosterShiftCode @map("new_shift_code")
+  reason        String?
+  changedById   String          @map("changed_by_id")
+  changedAt     DateTime        @default(now()) @map("changed_at") @db.Timestamptz(3)
 
-  employee        Employee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  createdBy       User            @relation("OvertimeRuleCreatedBy", fields: [createdById], references: [id])
-  overtimeEntries OvertimeEntry[]
+  rosterEntry RosterEntry? @relation(fields: [rosterEntryId], references: [id], onDelete: SetNull)
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  changedBy   User         @relation("RosterAuditChangedBy", fields: [changedById], references: [id])
 
-  @@index([employeeId, category, effectiveFrom])
-  @@map("employee_overtime_rules")
-}
-
-model AttendanceRecord {
-  id             String           @id @default(cuid())
-  employeeId     String           @map("employee_id")
-  attendanceDate DateTime         @map("attendance_date") @db.Date
-  status         AttendanceStatus
-  checkIn        String?          @map("check_in")
-  checkOut       String?          @map("check_out")
-  notes          String?
-  version        Int              @default(1)
-  createdById    String           @map("created_by_id")
-  updatedById    String           @map("updated_by_id")
-  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  employee  Employee             @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  createdBy User                 @relation("AttendanceCreatedBy", fields: [createdById], references: [id])
-  updatedBy User                 @relation("AttendanceUpdatedBy", fields: [updatedById], references: [id])
-  auditLogs AttendanceAuditLog[]
-
-  @@unique([employeeId, attendanceDate])
-  @@index([attendanceDate, status])
-  @@index([employeeId, attendanceDate])
-  @@map("attendance_records")
-}
-
-model AttendanceAuditLog {
-  id                 String   @id @default(cuid())
-  attendanceRecordId String?  @map("attendance_record_id")
-  employeeId         String   @map("employee_id")
-  attendanceDate     DateTime @map("attendance_date") @db.Date
-  oldValues          Json?    @map("old_values")
-  newValues          Json     @map("new_values")
-  reason             String?
-  changedById        String   @map("changed_by_id")
-  changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
-
-  attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
-  employee         Employee          @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  changedBy        User              @relation("AttendanceAuditChangedBy", fields: [changedById], references: [id])
-
-  @@index([employeeId, attendanceDate])
+  @@index([employeeId, rosterDate])
   @@index([changedAt])
-  @@map("attendance_audit_logs")
+  @@map("roster_audit_logs")
 }
 
-model OvertimeEntry {
-  id                  String           @id @default(cuid())
-  employeeId          String           @map("employee_id")
-  overtimeDate        DateTime         @map("overtime_date") @db.Date
-  durationMinutes     Int              @map("duration_minutes")
-  overtimeCategory    OvertimeCategory @default(NORMAL_DAY) @map("overtime_category")
-  appliedRuleId       String?          @map("applied_rule_id")
-  appliedRuleSnapshot Json             @map("applied_rule_snapshot")
-  calculatedAmount    Decimal?         @map("calculated_amount") @db.Decimal(12, 2)
-  amount              Decimal          @db.Decimal(12, 2)
-  status              OvertimeStatus   @default(PENDING)
-  notes               String?
-  createdById         String           @map("created_by_id")
-  approvedById        String?          @map("approved_by_id")
-  approvedAt          DateTime?        @map("approved_at") @db.Timestamptz(3)
-  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+model EtasImportBatch {
+  id             String          @id @default(cuid())
+  year           Int
+  month          Int
+  supplierId     String?         @map("supplier_id")
+  fileName       String          @map("file_name")
+  uploadedById   String          @map("uploaded_by_id")
+  rowCount       Int             @default(0) @map("row_count")
+  matchedCount   Int             @default(0) @map("matched_count")
+  unmatchedCount Int             @default(0) @map("unmatched_count")
+  status         EtasBatchStatus @default(CONFIRMED)
+  warningsJson   Json?           @map("warnings_json")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  employee    Employee              @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  appliedRule EmployeeOvertimeRule? @relation(fields: [appliedRuleId], references: [id], onDelete: SetNull)
-  createdBy   User                  @relation("OvertimeCreatedBy", fields: [createdById], references: [id])
-  approvedBy  User?                 @relation("OvertimeApprovedBy", fields: [approvedById], references: [id])
+  supplier     Supplier?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  uploadedBy   User             @relation("EtasUploadedBy", fields: [uploadedById], references: [id])
+  dailyEntries EtasDailyEntry[]
 
-  @@index([employeeId, overtimeDate])
-  @@index([status, overtimeDate])
-  @@map("overtime_entries")
+  @@index([year, month])
+  @@map("etas_import_batches")
+}
+
+model EtasDailyEntry {
+  id          String   @id @default(cuid())
+  batchId     String   @map("batch_id")
+  employeeId  String   @map("employee_id")
+  workDate    DateTime @map("work_date") @db.Date
+  rawValue    String   @map("raw_value")
+  hoursWorked Decimal? @map("hours_worked") @db.Decimal(5, 2)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  batch    EtasImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  employee Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, workDate])
+  @@index([batchId])
+  @@index([workDate])
+  @@map("etas_daily_entries")
+}
+
+model EtasMonthlySummary {
+  id                String   @id @default(cuid())
+  year              Int
+  month             Int
+  employeeId        String   @map("employee_id")
+  totalHours        Decimal  @map("total_hours") @db.Decimal(7, 2)
+  presentDays       Decimal  @map("present_days") @db.Decimal(7, 4)
+  rosterOffDays     Int      @default(0) @map("roster_off_days")
+  confirmedOffDays  Decimal  @default(0) @map("confirmed_off_days") @db.Decimal(5, 2)
+  rosterAbsentDays  Int      @default(0) @map("roster_absent_days")
+  rosterNoDutyDays  Int      @default(0) @map("roster_no_duty_days")
+  partialShiftCount Int      @default(0) @map("partial_shift_count")
+  etasAbsentCount   Int      @default(0) @map("etas_absent_count")
+  mismatchFlags     Json?    @map("mismatch_flags")
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([year, month, employeeId])
+  @@index([year, month])
+  @@map("etas_monthly_summaries")
 }
 
 model PayrollPeriod {
@@ -331,7 +324,7 @@ model PayrollPeriod {
   periodStart       DateTime      @map("period_start") @db.Date
   periodEnd         DateTime      @map("period_end") @db.Date
   status            PayrollStatus @default(DRAFT)
-  policySnapshot    Json?         @map("policy_snapshot")
+  settingsSnapshot  Json?         @map("settings_snapshot")
   validationSummary Json?         @map("validation_summary")
   createdById       String        @map("created_by_id")
   approvedById      String?       @map("approved_by_id")
@@ -352,41 +345,65 @@ model PayrollPeriod {
 }
 
 model PayrollItem {
-  id                   String   @id @default(cuid())
-  payrollPeriodId      String   @map("payroll_period_id")
-  employeeId           String   @map("employee_id")
-  salaryHistoryId      String?  @map("salary_history_id")
-  basicSalarySnapshot  Decimal  @map("basic_salary_snapshot") @db.Decimal(12, 2)
-  divisorSnapshot      Decimal  @map("divisor_snapshot") @db.Decimal(8, 4)
-  dailyRateSnapshot    Decimal  @map("daily_rate_snapshot") @db.Decimal(14, 6)
-  scheduledDays        Int      @map("scheduled_days")
-  presentDays          Int      @map("present_days")
-  weeklyOffDays        Int      @map("weekly_off_days")
-  paidLeaveDays        Int      @map("paid_leave_days")
-  unpaidLeaveDays      Int      @map("unpaid_leave_days")
-  publicHolidayDays    Int      @default(0) @map("public_holiday_days")
-  absentDays           Int      @map("absent_days")
-  halfDayCount         Int      @default(0) @map("half_day_count")
-  halfDayEquivalent    Decimal  @default(0) @map("half_day_equivalent") @db.Decimal(6, 2)
-  prorationFactor      Decimal  @default(1) @map("proration_factor") @db.Decimal(8, 6)
-  absenceDeduction     Decimal  @map("absence_deduction") @db.Decimal(12, 2)
-  overtimeMinutes      Int      @default(0) @map("overtime_minutes")
-  overtimeAmount       Decimal  @default(0) @map("overtime_amount") @db.Decimal(12, 2)
-  otherEarnings        Decimal  @default(0) @map("other_earnings") @db.Decimal(12, 2)
-  otherDeductions      Decimal  @default(0) @map("other_deductions") @db.Decimal(12, 2)
-  netSalary            Decimal  @map("net_salary") @db.Decimal(12, 2)
+  id                   String      @id @default(cuid())
+  payrollPeriodId      String      @map("payroll_period_id")
+  employeeId           String      @map("employee_id")
+  supplierId           String      @map("supplier_id")
+  supplierNameSnapshot String      @map("supplier_name_snapshot")
+  salaryModelSnapshot  SalaryModel @map("salary_model_snapshot")
+  tCardSnapshot        String      @map("t_card_snapshot")
+  employeeNameSnapshot String      @map("employee_name_snapshot")
+
+  totalHours           Decimal @map("total_hours") @db.Decimal(7, 2)
+  presentDays          Decimal @map("present_days") @db.Decimal(7, 4)
+  offDays              Decimal @map("off_days") @db.Decimal(5, 2)
+  absentDays           Int     @default(0) @map("absent_days")
+  noDutyDays           Int     @default(0) @map("no_duty_days")
+  totalDays            Decimal @map("total_days") @db.Decimal(7, 4)
+  divisorDaysSnapshot  Int     @map("divisor_days_snapshot")
+
+  monthlyPackageSnapshot Decimal  @map("monthly_package_snapshot") @db.Decimal(12, 2)
+  basicPoolSnapshot      Decimal? @map("basic_pool_snapshot") @db.Decimal(12, 2)
+  dailyRateSnapshot      Decimal  @map("daily_rate_snapshot") @db.Decimal(12, 6)
+  basicSalary            Decimal  @map("basic_salary") @db.Decimal(12, 2)
+
+  otHoursSnapshot      Decimal  @default(0) @map("ot_hours_snapshot") @db.Decimal(7, 2)
+  otHourlyRateSnapshot Decimal? @map("ot_hourly_rate_snapshot") @db.Decimal(12, 4)
+  otSalary             Decimal  @default(0) @map("ot_salary") @db.Decimal(12, 2)
+
+  addition           Decimal @default(0) @db.Decimal(12, 2)
+  deduction          Decimal @default(0) @db.Decimal(12, 2)
+  refreshment        Decimal @default(0) @db.Decimal(12, 2)
+  totalSalary        Decimal @map("total_salary") @db.Decimal(12, 2)
+  exactFinalSalary   Decimal @map("exact_final_salary") @db.Decimal(12, 2)
+  finalSalaryRounded Decimal @map("final_salary_rounded") @db.Decimal(12, 2)
+
   calculationBreakdown Json     @map("calculation_breakdown")
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  payrollPeriod PayrollPeriod          @relation(fields: [payrollPeriodId], references: [id], onDelete: Restrict)
-  employee      Employee               @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  salaryHistory EmployeeSalaryHistory? @relation(fields: [salaryHistoryId], references: [id], onDelete: SetNull)
+  payrollPeriod PayrollPeriod @relation(fields: [payrollPeriodId], references: [id], onDelete: Cascade)
+  employee      Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  supplier      Supplier      @relation(fields: [supplierId], references: [id], onDelete: Restrict)
 
   @@unique([payrollPeriodId, employeeId])
-  @@index([payrollPeriodId])
-  @@index([employeeId])
+  @@index([payrollPeriodId, supplierId])
   @@map("payroll_items")
+}
+
+model DocumentNotificationState {
+  id               String        @id @default(cuid())
+  employeeId       String        @map("employee_id")
+  docType          ExpiryDocType @map("doc_type")
+  expiryDate       DateTime      @map("expiry_date") @db.Date
+  acknowledgedAt   DateTime      @default(now()) @map("acknowledged_at") @db.Timestamptz(3)
+  acknowledgedById String        @map("acknowledged_by_id")
+
+  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  acknowledgedBy User     @relation("AlertAcknowledgedBy", fields: [acknowledgedById], references: [id])
+
+  @@unique([employeeId, docType, expiryDate])
+  @@map("document_notification_states")
 }
 
 model AuditLog {
@@ -406,4 +423,3 @@ model AuditLog {
   @@index([createdAt])
   @@map("audit_logs")
 }
-

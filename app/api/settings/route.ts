@@ -4,23 +4,19 @@ import {
   requireAdminApi,
   verifySameOrigin,
 } from "@/lib/permissions/require-admin";
-import { updateSettingsSchema } from "@/lib/validation/attendance";
-import {
-  getCompanySettings,
-  updateCompanySettings,
-} from "@/services/settings.service";
-import { ServiceError } from "@/services/employee.service";
+import { v2SettingsSchema } from "@/lib/validation/v2";
+import { getV2Settings, updateV2Settings } from "@/services/settings-v2.service";
 
 export async function GET() {
   try {
     await requireAdminApi();
-    const settings = await getCompanySettings();
+    const settings = await getV2Settings();
     return NextResponse.json({ settings });
-  } catch (error) {
-    const authRes = authErrorResponse(error);
-    if (authRes) return authRes;
-    console.error("GET /api/settings error:", error instanceof Error ? error.message : "Unknown");
-    return NextResponse.json({ error: "Unable to load settings" }, { status: 500 });
+  } catch (err) {
+    return (
+      authErrorResponse(err) ??
+      NextResponse.json({ error: "Could not load settings." }, { status: 500 })
+    );
   }
 }
 
@@ -28,44 +24,22 @@ export async function PATCH(request: Request) {
   if (!verifySameOrigin(request)) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
   }
-
   try {
-    const admin = await requireAdminApi();
-    const body = await request.json().catch(() => null);
-    const parsed = updateSettingsSchema.safeParse(body);
-
+    const user = await requireAdminApi();
+    const body = await request.json();
+    const parsed = v2SettingsSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        {
-          error: parsed.error.issues[0]?.message ?? "Invalid settings values",
-          issues: parsed.error.issues,
-        },
+        { error: parsed.error.issues[0]?.message ?? "Invalid settings" },
         { status: 400 }
       );
     }
-
-    const settings = await updateCompanySettings(
-      {
-        ...parsed.data,
-        weeklyOffConfiguration: {
-          ...parsed.data.weeklyOffConfiguration,
-          ...(parsed.data.weeklyOffConfiguration.mode !== "UNCONFIGURED" &&
-          parsed.data.weeklyOffConfiguration.effectiveFrom
-            ? { effectiveFrom: parsed.data.weeklyOffConfiguration.effectiveFrom }
-            : {}),
-        } as Parameters<typeof updateCompanySettings>[0]["weeklyOffConfiguration"],
-      },
-      admin.id
-    );
+    const settings = await updateV2Settings(parsed.data, user.id);
     return NextResponse.json({ settings });
-  } catch (error) {
-    const authRes = authErrorResponse(error);
-    if (authRes) return authRes;
-    if (error instanceof ServiceError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
-    console.error("PATCH /api/settings error:", error instanceof Error ? error.message : "Unknown");
-    return NextResponse.json({ error: "Unable to save settings" }, { status: 500 });
+  } catch (err) {
+    return (
+      authErrorResponse(err) ??
+      NextResponse.json({ error: "Could not update settings." }, { status: 500 })
+    );
   }
 }
-
