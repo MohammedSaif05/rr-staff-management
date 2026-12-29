@@ -311,7 +311,8 @@ export function EmployeesClient({ initialData, todayIso }: EmployeesClientProps)
                     <th className="px-4 py-3">Employee</th>
                     <th className="px-4 py-3">Supplier</th>
                     <th className="px-4 py-3">Department</th>
-                    <th className="px-4 py-3">Tenure / Age</th>
+                    <th className="px-4 py-3">Age</th>
+                    <th className="px-4 py-3">Tenure</th>
                     <th className="px-4 py-3 text-right">Package</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Profile</th>
@@ -355,11 +356,26 @@ export function EmployeesClient({ initialData, todayIso }: EmployeesClientProps)
                           <div>{emp.department ?? "—"}</div>
                           <div className="text-[11px] text-subtle">{emp.position}</div>
                         </td>
-                        <td className="px-4 py-3 text-muted tabular-nums">
-                          <div>{emp.tenureLabel}</div>
-                          <div className="text-[11px] text-subtle">
-                            {emp.ageYears !== null ? `${emp.ageYears} yrs` : "—"}
-                          </div>
+                        <td className="px-4 py-3 tabular-nums whitespace-nowrap">
+                          {emp.ageYears !== null ? (
+                            <span className="font-semibold text-foreground">
+                              {emp.ageYears} <span className="font-normal text-muted">yrs</span>
+                            </span>
+                          ) : (
+                            <span className="text-subtle">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums whitespace-nowrap">
+                          {emp.joiningDate ? (
+                            <div>
+                              <div className="font-medium text-foreground">{emp.tenureLabel}</div>
+                              <div className="font-mono text-[10.5px] text-subtle">
+                                {emp.joiningDate}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-[11.5px] text-subtle">No DOJ</span>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums text-foreground">
                           <div>QAR {Number(emp.effectiveMonthlyPackage).toLocaleString("en-US", { minimumFractionDigits: 2 })}</div>

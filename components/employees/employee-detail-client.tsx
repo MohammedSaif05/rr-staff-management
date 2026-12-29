@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { daysUntilDate } from "@/lib/dates/age-tenure";
+import { computeAgeYears, daysUntilDate, formatTenure } from "@/lib/dates/age-tenure";
 
 interface EmployeeDetailData {
   id: string;
@@ -101,6 +101,9 @@ export function EmployeeDetailClient({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
+  const liveAgeYears = computeAgeYears(form.dateOfBirth || null, todayIso);
+  const liveTenureLabel = form.joiningDate ? formatTenure(form.joiningDate, todayIso) : null;
+
   function docBadge(iso: string | null) {
     if (!iso) return <Badge variant="default">Not Set</Badge>;
     const days = daysUntilDate(iso, todayIso);
@@ -161,8 +164,9 @@ export function EmployeeDetailClient({
               </Badge>
             </div>
             <p className="font-mono text-[12px] text-muted">
-              T-Card: {emp.tCardNo} · Supplier: {emp.supplierName} · Tenure: {emp.tenureLabel}
-              {emp.ageYears !== null ? ` · Age: ${emp.ageYears}` : ""}
+              T-Card: {emp.tCardNo} · Supplier: {emp.supplierName}
+              {emp.ageYears !== null ? ` · Age: ${emp.ageYears} yrs` : ""}
+              {emp.joiningDate ? ` · Tenure: ${emp.tenureLabel}` : ""}
             </p>
           </div>
         </div>
@@ -268,7 +272,14 @@ export function EmployeeDetailClient({
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label>Date of Birth</Label>
+              <div className="flex items-center justify-between">
+                <Label>Date of Birth</Label>
+                {liveAgeYears !== null ? (
+                  <Badge variant="brand">{liveAgeYears} yrs</Badge>
+                ) : (
+                  <Badge variant="default">Not Set</Badge>
+                )}
+              </div>
               <Input
                 type="date"
                 value={form.dateOfBirth}
@@ -313,7 +324,14 @@ export function EmployeeDetailClient({
               />
             </div>
             <div className="space-y-1">
-              <Label>Joining Date (DOJ)</Label>
+              <div className="flex items-center justify-between">
+                <Label>Joining Date (DOJ)</Label>
+                {liveTenureLabel ? (
+                  <Badge variant="success">{liveTenureLabel}</Badge>
+                ) : (
+                  <Badge variant="default">Optional</Badge>
+                )}
+              </div>
               <Input
                 type="date"
                 value={form.joiningDate}
