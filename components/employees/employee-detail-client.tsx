@@ -31,7 +31,7 @@ interface EmployeeDetailData {
   dateOfBirth: string | null;
   ageYears: number | null;
   campEntryDate: string | null;
-  joiningDate: string;
+  joiningDate: string | null;
   tenureLabel: string;
   newJoiningDate: string | null;
   leavingDate: string | null;
@@ -73,7 +73,7 @@ export function EmployeeDetailClient({
     position: initialEmployee.position,
     dateOfBirth: initialEmployee.dateOfBirth ?? "",
     campEntryDate: initialEmployee.campEntryDate ?? "",
-    joiningDate: initialEmployee.joiningDate,
+    joiningDate: initialEmployee.joiningDate ?? "",
     newJoiningDate: initialEmployee.newJoiningDate ?? "",
     leavingDate: initialEmployee.leavingDate ?? "",
     gender: initialEmployee.gender ?? "",
@@ -313,10 +313,9 @@ export function EmployeeDetailClient({
               />
             </div>
             <div className="space-y-1">
-              <Label>Joining Date (DOJ) *</Label>
+              <Label>Joining Date (DOJ)</Label>
               <Input
                 type="date"
-                required
                 value={form.joiningDate}
                 onChange={(e) => setForm({ ...form, joiningDate: e.target.value })}
               />

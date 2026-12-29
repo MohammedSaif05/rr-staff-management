@@ -39,7 +39,7 @@ export interface EmployeeListItem {
   supplierName: string;
   department: string | null;
   position: string;
-  joiningDate: string;
+  joiningDate: string | null;
   tenureLabel: string;
   ageYears: number | null;
   nationality: string | null;
@@ -110,7 +110,7 @@ export async function listEmployeesV2(query: {
 
   const items: EmployeeListItem[] = rows.map((e) => {
     const dobIso = e.dateOfBirth ? formatCalendarDate(e.dateOfBirth) : null;
-    const joinIso = formatCalendarDate(e.joiningDate);
+    const joinIso = e.joiningDate ? formatCalendarDate(e.joiningDate) : null;
     return {
       id: e.id,
       tCardNo: e.tCardNo,
@@ -179,7 +179,7 @@ export async function getEmployeeDetailV2(id: string) {
   if (!emp) throw new ServiceError("Employee not found", 404);
 
   const dobIso = emp.dateOfBirth ? formatCalendarDate(emp.dateOfBirth) : null;
-  const joinIso = formatCalendarDate(emp.joiningDate);
+  const joinIso = emp.joiningDate ? formatCalendarDate(emp.joiningDate) : null;
 
   return {
     id: emp.id,
@@ -281,7 +281,7 @@ export async function createEmployeeV2(
       position: cleanOpt(input.position as string | null) ?? "CLEANER",
       dateOfBirth: optDate(input.dateOfBirth as string | null),
       campEntryDate: optDate(input.campEntryDate as string | null),
-      joiningDate: parseCalendarDate(String(input.joiningDate)),
+      joiningDate: optDate(input.joiningDate as string | null),
       newJoiningDate: optDate(input.newJoiningDate as string | null),
       leavingDate: optDate(input.leavingDate as string | null),
       gender: cleanOpt(input.gender as string | null),
@@ -359,7 +359,7 @@ export async function updateEmployeeV2(
       position: cleanOpt(input.position as string | null) ?? "CLEANER",
       dateOfBirth: optDate(input.dateOfBirth as string | null),
       campEntryDate: optDate(input.campEntryDate as string | null),
-      joiningDate: parseCalendarDate(String(input.joiningDate)),
+      joiningDate: optDate(input.joiningDate as string | null),
       newJoiningDate: optDate(input.newJoiningDate as string | null),
       leavingDate: optDate(input.leavingDate as string | null),
       gender: cleanOpt(input.gender as string | null),

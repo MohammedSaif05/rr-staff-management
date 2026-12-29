@@ -78,7 +78,7 @@ export function EmployeesClient({ initialData, todayIso }: EmployeesClientProps)
   const [form, setForm] = useState({
     ...EMPTY_CREATE,
     supplierId: initialData.suppliers[0]?.id ?? "",
-    joiningDate: todayIso,
+    joiningDate: "",
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -156,7 +156,7 @@ export function EmployeesClient({ initialData, todayIso }: EmployeesClientProps)
       setForm({
         ...EMPTY_CREATE,
         supplierId: data.suppliers[0]?.id ?? "",
-        joiningDate: todayIso,
+        joiningDate: "",
       });
       await fetchList({ page: 1 });
     } catch {
@@ -512,10 +512,9 @@ export function EmployeesClient({ initialData, todayIso }: EmployeesClientProps)
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label>Joining Date (DOJ) *</Label>
+                    <Label>Joining Date (DOJ)</Label>
                     <Input
                       type="date"
-                      required
                       value={form.joiningDate}
                       onChange={(e) => setForm({ ...form, joiningDate: e.target.value })}
                     />

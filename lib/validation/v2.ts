@@ -139,7 +139,7 @@ export const employeeUpsertSchema = z.object({
   position: z.string().trim().max(80).optional().default("CLEANER"),
   dateOfBirth: optionalDateSchema,
   campEntryDate: optionalDateSchema,
-  joiningDate: requiredDateSchema,
+  joiningDate: optionalDateSchema,
   newJoiningDate: optionalDateSchema,
   leavingDate: optionalDateSchema,
   gender: z.string().trim().max(24).optional().or(z.literal("")).nullable(),

@@ -502,8 +502,10 @@ export async function previewEmployeeImport(
       Boolean(supplierName) && !supplierNamesLower.has(supplierName.toLowerCase());
     if (missingSupplier) missingSupSet.add(supplierName);
 
-    if (!joiningDate) {
-      issues.push("Missing or invalid Joining Date (use YYYY-MM-DD or DD-MM-YYYY)");
+    // Check joiningDate only as optional; flag if a non-empty cell couldn't be parsed
+    const rawJoining = cellToString(data.joiningDate);
+    if (rawJoining && rawJoining !== "-" && rawJoining !== "—" && !["N/A", "NIL"].includes(rawJoining.toUpperCase()) && !joiningDate) {
+      issues.push(`Unrecognized Joining Date "${rawJoining}" (leave blank or use YYYY-MM-DD / DD-MM-YYYY)`);
     }
 
     let status: "VALID" | "DUPLICATE" | "ERROR" = "VALID";
@@ -561,7 +563,7 @@ export async function commitEmployeeImport(
   options: { createMissingSuppliers: boolean },
   actorUserId: string
 ): Promise<{ importedCount: number; skippedCount: number; createdSuppliers: string[] }> {
-  const validRows = rows.filter((r) => r.status === "VALID" && r.tCardNo && r.fullName && r.joiningDate && r.supplierName);
+  const validRows = rows.filter((r) => r.status === "VALID" && r.tCardNo && r.fullName && r.supplierName);
   const createdSuppliers: string[] = [];
 
   const result = await prisma.$transaction(async (tx) => {
@@ -614,7 +616,7 @@ export async function commitEmployeeImport(
           position: r.position || "CLEANER",
           dateOfBirth: r.dateOfBirth ? parseCalendarDate(r.dateOfBirth) : null,
           campEntryDate: r.campEntryDate ? parseCalendarDate(r.campEntryDate) : null,
-          joiningDate: parseCalendarDate(r.joiningDate!),
+          joiningDate: r.joiningDate ? parseCalendarDate(r.joiningDate) : null,
           newJoiningDate: r.newJoiningDate ? parseCalendarDate(r.newJoiningDate) : null,
           leavingDate: r.leavingDate ? parseCalendarDate(r.leavingDate) : null,
           gender: r.gender,
@@ -688,7 +690,7 @@ export async function exportEmployeesXlsx(filters?: {
       sanitizeSpreadsheetCell(e.position),
       e.dateOfBirth ? formatCalendarDate(e.dateOfBirth) : "",
       e.campEntryDate ? formatCalendarDate(e.campEntryDate) : "",
-      formatCalendarDate(e.joiningDate),
+      e.joiningDate ? formatCalendarDate(e.joiningDate) : "",
       e.newJoiningDate ? formatCalendarDate(e.newJoiningDate) : "",
       e.leavingDate ? formatCalendarDate(e.leavingDate) : "",
       sanitizeSpreadsheetCell(e.gender),
