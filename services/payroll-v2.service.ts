@@ -223,7 +223,7 @@ export async function generatePayrollPreviewV2(
     });
 
     return period.id;
-  });
+  }, { maxWait: 10000, timeout: 60000 });
 
   await writeAuditLog({
     actorUserId,

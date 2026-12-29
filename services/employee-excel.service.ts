@@ -563,54 +563,110 @@ export async function commitEmployeeImport(
   options: { createMissingSuppliers: boolean },
   actorUserId: string
 ): Promise<{ importedCount: number; skippedCount: number; createdSuppliers: string[] }> {
-  const validRows = rows.filter((r) => r.status === "VALID" && r.tCardNo && r.fullName && r.supplierName);
+  const validRows = rows.filter(
+    (r) => r.status === "VALID" && r.tCardNo && r.fullName && r.supplierName
+  );
   const createdSuppliers: string[] = [];
 
-  const result = await prisma.$transaction(async (tx) => {
-    const suppliers = await tx.supplier.findMany({ select: { id: true, name: true } });
-    const supplierMap = new Map(suppliers.map((s) => [s.name.toLowerCase(), s.id]));
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const [suppliers, existingEmployees] = await Promise.all([
+        tx.supplier.findMany({ select: { id: true, name: true } }),
+        tx.employee.findMany({ select: { tCardNo: true, rrcIdNo: true } }),
+      ]);
 
-    let importedCount = 0;
-    let skippedCount = rows.length - validRows.length;
+      const supplierMap = new Map(suppliers.map((s) => [s.name.toLowerCase(), s.id]));
+      const existingTCards = new Set(existingEmployees.map((e) => e.tCardNo.toUpperCase()));
+      const existingRrcs = new Set(
+        existingEmployees
+          .map((e) => e.rrcIdNo?.toUpperCase())
+          .filter((v): v is string => Boolean(v))
+      );
 
-    for (const r of validRows) {
-      let supplierId = supplierMap.get(r.supplierName.toLowerCase());
-      if (!supplierId) {
-        if (!options.createMissingSuppliers) {
+      // Create any missing suppliers first in one concise pass
+      if (options.createMissingSuppliers) {
+        const missingNames = new Map<string, string>();
+        for (const r of validRows) {
+          const clean = r.supplierName.trim();
+          const key = clean.toLowerCase();
+          if (clean && !supplierMap.has(key) && !missingNames.has(key)) {
+            missingNames.set(key, clean);
+          }
+        }
+        for (const [key, name] of missingNames.entries()) {
+          const created = await tx.supplier.create({
+            data: {
+              name,
+              salaryModel: "ALL_IN_DAILY",
+              defaultMonthlyPackage: "1200.00",
+              shiftHours: "12.00",
+              otHoursPerShift: "0.00",
+              divisorDays: 30,
+              isActive: true,
+              notes: "Created during employee import — review salary model in Suppliers.",
+            },
+          });
+          supplierMap.set(key, created.id);
+          createdSuppliers.push(created.name);
+        }
+      }
+
+      const seenTCards = new Set<string>();
+      const seenRrcs = new Set<string>();
+      const toCreate: Array<{
+        tCardNo: string;
+        rrcIdNo: string | null;
+        fullName: string;
+        supplierId: string;
+        department: string | null;
+        position: string;
+        dateOfBirth: Date | null;
+        campEntryDate: Date | null;
+        joiningDate: Date | null;
+        newJoiningDate: Date | null;
+        leavingDate: Date | null;
+        gender: string | null;
+        maritalStatus: string | null;
+        nationality: string | null;
+        passportNo: string | null;
+        passportValidity: Date | null;
+        qidNo: string | null;
+        qidValidity: Date | null;
+        moiExpiryDate: Date | null;
+        mobileNo: string | null;
+        hasInsurance: boolean;
+        employmentStatus: EmploymentStatus;
+        remarks: string | null;
+        overrideSalaryModel: SalaryModel | null;
+        overrideMonthlyPackage: string | null;
+        overrideBasicPool: string | null;
+        overrideDailyRate: string | null;
+        overrideOtHourlyRate: string | null;
+      }> = [];
+
+      let skippedCount = rows.length - validRows.length;
+
+      for (const r of validRows) {
+        const supplierId = supplierMap.get(r.supplierName.trim().toLowerCase());
+        const tCard = r.tCardNo.trim().toUpperCase();
+        const rrcId = r.rrcIdNo?.trim().toUpperCase() || null;
+
+        if (!supplierId || existingTCards.has(tCard) || seenTCards.has(tCard)) {
           skippedCount++;
           continue;
         }
-        const created = await tx.supplier.create({
-          data: {
-            name: r.supplierName.trim(),
-            salaryModel: "ALL_IN_DAILY",
-            defaultMonthlyPackage: "1200.00",
-            shiftHours: "12.00",
-            otHoursPerShift: "0.00",
-            divisorDays: 30,
-            isActive: true,
-            notes: "Created during employee import — review salary model in Suppliers.",
-          },
-        });
-        supplierId = created.id;
-        supplierMap.set(created.name.toLowerCase(), created.id);
-        createdSuppliers.push(created.name);
-      }
+        if (rrcId && (existingRrcs.has(rrcId) || seenRrcs.has(rrcId))) {
+          skippedCount++;
+          continue;
+        }
 
-      const dup = await tx.employee.findUnique({
-        where: { tCardNo: r.tCardNo },
-        select: { id: true },
-      });
-      if (dup) {
-        skippedCount++;
-        continue;
-      }
+        seenTCards.add(tCard);
+        if (rrcId) seenRrcs.add(rrcId);
 
-      await tx.employee.create({
-        data: {
-          tCardNo: r.tCardNo,
-          rrcIdNo: r.rrcIdNo || null,
-          fullName: r.fullName,
+        toCreate.push({
+          tCardNo: tCard,
+          rrcIdNo: rrcId,
+          fullName: r.fullName.trim(),
           supplierId,
           department: r.department,
           position: r.position || "CLEANER",
@@ -636,13 +692,23 @@ export async function commitEmployeeImport(
           overrideBasicPool: r.overrideBasicPool,
           overrideDailyRate: r.overrideDailyRate,
           overrideOtHourlyRate: r.overrideOtHourlyRate,
-        },
-      });
-      importedCount++;
-    }
+        });
+      }
 
-    return { importedCount, skippedCount };
-  });
+      let importedCount = 0;
+      if (toCreate.length > 0) {
+        const created = await tx.employee.createMany({
+          data: toCreate,
+          skipDuplicates: true,
+        });
+        importedCount = created.count;
+        skippedCount += toCreate.length - created.count;
+      }
+
+      return { importedCount, skippedCount };
+    },
+    { maxWait: 10000, timeout: 60000 }
+  );
 
   await writeAuditLog({
     actorUserId,

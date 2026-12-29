@@ -413,81 +413,105 @@ export async function commitEtasImport(
     throw new ServiceError("No matched workers found in this ETAS file.", 400);
   }
 
-  const batch = await prisma.$transaction(async (tx) => {
-    const createdBatch = await tx.etasImportBatch.create({
-      data: {
-        year: preview.year,
-        month: preview.month,
-        supplierId: options.supplierId || null,
-        fileName: preview.fileName,
-        uploadedById: actorUserId,
-        rowCount: preview.totalRows,
-        matchedCount: preview.matchedCount,
-        unmatchedCount: preview.unmatchedCount,
-        status: "CONFIRMED",
-        warningsJson: preview.warnings,
-      },
-    });
+  const batch = await prisma.$transaction(
+    async (tx) => {
+      const createdBatch = await tx.etasImportBatch.create({
+        data: {
+          year: preview.year,
+          month: preview.month,
+          supplierId: options.supplierId || null,
+          fileName: preview.fileName,
+          uploadedById: actorUserId,
+          rowCount: preview.totalRows,
+          matchedCount: preview.matchedCount,
+          unmatchedCount: preview.unmatchedCount,
+          status: "CONFIRMED",
+          warningsJson: preview.warnings,
+        },
+      });
 
-    for (const row of matchedRows) {
-      const empId = row.employeeId!;
-      for (const de of row.dailyEntries) {
-        const workDate = parseCalendarDate(de.dateIso);
-        await tx.etasDailyEntry.upsert({
-          where: { employeeId_workDate: { employeeId: empId, workDate } },
-          update: {
-            batchId: createdBatch.id,
-            rawValue: de.rawValue,
-            hoursWorked: de.hours,
-          },
-          create: {
+      const empIds = matchedRows.map((r) => r.employeeId!);
+      const daysInMonth = getDaysInMonth(preview.year, preview.month);
+      const startDate = parseCalendarDate(
+        `${preview.year}-${String(preview.month).padStart(2, "0")}-01`
+      );
+      const endDate = parseCalendarDate(
+        `${preview.year}-${String(preview.month).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`
+      );
+
+      // Replace daily entries for the imported workers in this month in bulk (2 fast queries)
+      await tx.etasDailyEntry.deleteMany({
+        where: {
+          employeeId: { in: empIds },
+          workDate: { gte: startDate, lte: endDate },
+        },
+      });
+
+      const dailyBatch: Array<{
+        batchId: string;
+        employeeId: string;
+        workDate: Date;
+        rawValue: string;
+        hoursWorked: string | null;
+      }> = [];
+      for (const row of matchedRows) {
+        const empId = row.employeeId!;
+        for (const de of row.dailyEntries) {
+          dailyBatch.push({
             batchId: createdBatch.id,
             employeeId: empId,
-            workDate,
+            workDate: parseCalendarDate(de.dateIso),
             rawValue: de.rawValue,
             hoursWorked: de.hours,
+          });
+        }
+      }
+      if (dailyBatch.length > 0) {
+        await tx.etasDailyEntry.createMany({ data: dailyBatch });
+      }
+
+      for (const row of matchedRows) {
+        const empId = row.employeeId!;
+        await tx.etasMonthlySummary.upsert({
+          where: {
+            year_month_employeeId: {
+              year: preview.year,
+              month: preview.month,
+              employeeId: empId,
+            },
+          },
+          update: {
+            totalHours: row.totalHours,
+            presentDays: row.presentDays,
+            rosterOffDays: row.rosterOffDays,
+            confirmedOffDays: new Decimal(row.rosterOffDays).toFixed(2),
+            rosterAbsentDays: row.rosterAbsentDays,
+            rosterNoDutyDays: row.rosterNoDutyDays,
+            partialShiftCount: row.partialShiftCount,
+            etasAbsentCount: row.etasAbsentCount,
+            mismatchFlags: row.mismatchFlags,
+          },
+          create: {
+            year: preview.year,
+            month: preview.month,
+            employeeId: empId,
+            totalHours: row.totalHours,
+            presentDays: row.presentDays,
+            rosterOffDays: row.rosterOffDays,
+            confirmedOffDays: new Decimal(row.rosterOffDays).toFixed(2),
+            rosterAbsentDays: row.rosterAbsentDays,
+            rosterNoDutyDays: row.rosterNoDutyDays,
+            partialShiftCount: row.partialShiftCount,
+            etasAbsentCount: row.etasAbsentCount,
+            mismatchFlags: row.mismatchFlags,
           },
         });
       }
 
-      await tx.etasMonthlySummary.upsert({
-        where: {
-          year_month_employeeId: {
-            year: preview.year,
-            month: preview.month,
-            employeeId: empId,
-          },
-        },
-        update: {
-          totalHours: row.totalHours,
-          presentDays: row.presentDays,
-          rosterOffDays: row.rosterOffDays,
-          confirmedOffDays: new Decimal(row.rosterOffDays).toFixed(2),
-          rosterAbsentDays: row.rosterAbsentDays,
-          rosterNoDutyDays: row.rosterNoDutyDays,
-          partialShiftCount: row.partialShiftCount,
-          etasAbsentCount: row.etasAbsentCount,
-          mismatchFlags: row.mismatchFlags,
-        },
-        create: {
-          year: preview.year,
-          month: preview.month,
-          employeeId: empId,
-          totalHours: row.totalHours,
-          presentDays: row.presentDays,
-          rosterOffDays: row.rosterOffDays,
-          confirmedOffDays: new Decimal(row.rosterOffDays).toFixed(2),
-          rosterAbsentDays: row.rosterAbsentDays,
-          rosterNoDutyDays: row.rosterNoDutyDays,
-          partialShiftCount: row.partialShiftCount,
-          etasAbsentCount: row.etasAbsentCount,
-          mismatchFlags: row.mismatchFlags,
-        },
-      });
-    }
-
-    return createdBatch;
-  });
+      return createdBatch;
+    },
+    { maxWait: 10000, timeout: 120000 }
+  );
 
   await writeAuditLog({
     actorUserId,

@@ -29,9 +29,23 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({ result });
   } catch (err) {
-    return (
-      authErrorResponse(err) ??
-      NextResponse.json({ error: "Could not complete import." }, { status: 500 })
-    );
+    const authRes = authErrorResponse(err);
+    if (authRes) return authRes;
+    const msg = err instanceof Error ? err.message : "Unknown error";
+    console.error("POST /api/employees/import/commit error:", msg);
+    const code = (err as { code?: string })?.code;
+    if (code === "P2002") {
+      return NextResponse.json(
+        { error: "One or more records have a duplicate T-Card, RRC ID, or supplier name." },
+        { status: 409 }
+      );
+    }
+    if (code === "P2028") {
+      return NextResponse.json(
+        { error: "The import took longer than expected. Please try again." },
+        { status: 504 }
+      );
+    }
+    return NextResponse.json({ error: "Could not complete import. Please verify your file and try again." }, { status: 500 });
   }
 }
