@@ -1,7 +1,18 @@
 "use client";
 
 import { useState, useCallback } from "react";
-import { Download, Lock, Save, RotateCcw } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Loader2,
+  Lock,
+  RotateCcw,
+  Save,
+  Upload,
+} from "lucide-react";
+import type { RosterImportPreview } from "@/services/roster.service";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -107,6 +118,9 @@ export function AttendanceClient({ initialData }: { initialData: RosterData }) {
   const [dirty, setDirty] = useState<Record<string, ShiftCode | null>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [committingImport, setCommittingImport] = useState(false);
+  const [importPreview, setImportPreview] = useState<RosterImportPreview | null>(null);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadRoster = useCallback(
@@ -195,8 +209,69 @@ export function AttendanceClient({ initialData }: { initialData: RosterData }) {
     }
   }
 
+  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImporting(true);
+    setNotice(null);
+    setImportPreview(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("year", String(data.year));
+      fd.append("month", String(data.month));
+      if (supplierId) fd.append("supplierId", supplierId);
+      const res = await fetch("/api/roster/import/preview", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setNotice({ type: "err", text: json.error ?? "Could not read roster file." });
+        return;
+      }
+      setImportPreview(json.preview);
+    } catch {
+      setNotice({ type: "err", text: "Network error while reading roster Excel file." });
+    } finally {
+      setImporting(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleCommitImport() {
+    if (!importPreview) return;
+    setCommittingImport(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/roster/import/commit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preview: importPreview }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setNotice({ type: "err", text: json.error ?? "Could not save imported roster." });
+        return;
+      }
+      setNotice({
+        type: "ok",
+        text: `Imported ${json.result.cellsApplied} shift mark${json.result.cellsApplied === 1 ? "" : "s"} for ${json.result.workersUpdated} worker${json.result.workersUpdated === 1 ? "" : "s"}.`,
+      });
+      setImportPreview(null);
+      await loadRoster();
+    } catch {
+      setNotice({ type: "err", text: "Network error while saving imported roster." });
+    } finally {
+      setCommittingImport(false);
+    }
+  }
+
   const exportQs = new URLSearchParams({ year: String(data.year), month: String(data.month) });
   if (supplierId) exportQs.set("supplierId", supplierId);
+  const templateQs = new URLSearchParams({ year: String(data.year), month: String(data.month) });
+  if (supplierId) templateQs.set("supplierId", supplierId);
+  if (department) templateQs.set("department", department);
 
   return (
     <div className="space-y-5 pb-20">
@@ -217,13 +292,41 @@ export function AttendanceClient({ initialData }: { initialData: RosterData }) {
             Mark daily shifts: <strong>7</strong> Morning (12h) · <strong>19</strong> Night (12h) · <strong>OFF</strong> Paid Weekly Off · <strong>A</strong> Absent · <strong>N</strong> No Duty.
           </p>
         </div>
-        <a
-          href={`/api/roster/export?${exportQs.toString()}`}
-          className="inline-flex h-9 items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-3.5 text-[12.5px] font-medium text-foreground hover:bg-surface-hover"
-        >
-          <Download className="h-4 w-4 text-brand" />
-          Export Excel
-        </a>
+        <div className="flex flex-wrap gap-2">
+          <a
+            href={`/api/roster/template?${templateQs.toString()}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-3 text-[12.5px] font-medium text-foreground hover:bg-surface-hover"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-brand" />
+            Download Template
+          </a>
+          <label
+            className={`inline-flex h-9 items-center gap-1.5 rounded-[7px] bg-[#101218] px-3.5 text-[12.5px] font-semibold text-white hover:bg-[#1e2330] transition-colors ${
+              data.isLocked || importing ? "pointer-events-none opacity-50" : "cursor-pointer"
+            }`}
+          >
+            {importing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Upload className="h-4 w-4" />
+            )}
+            {importing ? "Reading…" : "Import Excel"}
+            <input
+              type="file"
+              accept=".xlsx"
+              className="sr-only"
+              disabled={data.isLocked || importing}
+              onChange={handleImportFile}
+            />
+          </label>
+          <a
+            href={`/api/roster/export?${exportQs.toString()}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-3 text-[12.5px] font-medium text-foreground hover:bg-surface-hover"
+          >
+            <Download className="h-4 w-4 text-brand" />
+            Export
+          </a>
+        </div>
       </div>
 
       {notice && (
@@ -236,6 +339,114 @@ export function AttendanceClient({ initialData }: { initialData: RosterData }) {
         >
           {notice.text}
         </div>
+      )}
+
+      {/* Import Preview Panel */}
+      {importPreview && (
+        <Card className="border-brand/40">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h2 className="text-[15px] font-bold text-foreground">
+                  Roster Import Preview — {importPreview.fileName}
+                </h2>
+                <p className="mt-0.5 text-[12px] text-muted">
+                  Matched <strong>{importPreview.matchedCount}</strong> · Unmatched{" "}
+                  <strong>{importPreview.unmatchedCount}</strong> · Cells to mark{" "}
+                  <strong>{importPreview.totalCellsToMark}</strong> ({importPreview.totalChangedCells} new/changed)
+                  {importPreview.invalidCellCount > 0 && (
+                    <span className="ml-2 font-semibold text-warning">
+                      · {importPreview.invalidCellCount} invalid code{importPreview.invalidCellCount === 1 ? "" : "s"}
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setImportPreview(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={committingImport || importPreview.totalCellsToMark === 0}
+                  onClick={handleCommitImport}
+                >
+                  {committingImport ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Marking roster…
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Confirm &amp; Mark {importPreview.matchedCount} Workers
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            {importPreview.warnings.length > 0 && (
+              <div className="rounded-[7px] border border-warning/40 bg-warning-soft/50 p-3 text-[12px] text-foreground space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-warning">
+                  <AlertTriangle className="h-4 w-4" />
+                  Column header notice
+                </div>
+                {importPreview.warnings.map((w, i) => (
+                  <p key={i}>{w}</p>
+                ))}
+              </div>
+            )}
+
+            <div className="overflow-x-auto max-h-[360px]">
+              <table className="w-full text-left text-[12px]">
+                <thead className="sticky top-0 border-b border-border bg-surface-muted text-[10.5px] font-semibold uppercase text-muted">
+                  <tr>
+                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2">T-Card</th>
+                    <th className="px-3 py-2">Employee</th>
+                    <th className="px-3 py-2">Supplier</th>
+                    <th className="px-3 py-2 text-right">Work</th>
+                    <th className="px-3 py-2 text-right">OFF</th>
+                    <th className="px-3 py-2 text-right">Abs</th>
+                    <th className="px-3 py-2 text-right">ND</th>
+                    <th className="px-3 py-2 text-right">Changes</th>
+                    <th className="px-3 py-2">Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {importPreview.rows.map((r) => (
+                    <tr key={`${r.rowNumber}-${r.tCardNo}`}>
+                      <td className="px-3 py-2">
+                        <Badge variant={r.matched ? "success" : "danger"}>
+                          {r.matched ? "Matched" : "Unmatched"}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-2 font-mono font-semibold">{r.tCardNo}</td>
+                      <td className="px-3 py-2 font-medium text-foreground">
+                        {r.employeeName ?? r.fileName}
+                      </td>
+                      <td className="px-3 py-2 text-muted">{r.supplierName ?? "—"}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{r.workingDays}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700 font-semibold">{r.offDays}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-danger">{r.absentDays}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-warning">{r.noDutyDays}</td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold text-brand">{r.changedCells}</td>
+                      <td className="px-3 py-2 text-[11px] text-warning">
+                        {!r.matched
+                          ? "T-Card not found in employees"
+                          : r.invalidCells.slice(0, 3).join(", ")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* Controls & Quick Brush */}
